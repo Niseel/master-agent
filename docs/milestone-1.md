@@ -207,7 +207,18 @@ Judge chọn bằng `AGENTHUB_JUDGE` (`evals/judge.ts`): `copilot[:model]` (mặ
    - card trên dashboard: lọc Cần làm / Đã xong / Đã ẩn / Mục khác, chi tiết nội dung gốc + link + ảnh (dạng link), todo sửa / thêm / sắp xếp / gạch / tick, Đã xong / Ẩn / Mở lại, "Cập nhật mới", lưu ở `reports/cards-state.json`;
    - xuất Markdown (`GET /api/export.md`, nút Xuất Markdown), báo cáo HTML theo ô Eisenhower;
    - chọn khoảng thời gian, agent, trần credit mỗi lượt; agent thứ 5 ADO Repos + Pipelines (tên tool từ `docs/mcp-tools.md`).
-   - Chưa: wit-reader làm giàu card ADO; "code lấy dữ liệu, model phán đoán" (chờ Work xác nhận gọi thẳng tool).
+   - 2026-11-29 (theo câu trả lời của Thành):
+     - Quy tắc chung "quan trọng / gấp" và hai danh sách người gửi ("luôn quan trọng", "bỏ qua") sửa ở node
+       Orchestrator, áp dụng cho mọi agent và mọi role. Danh sách người gửi áp dụng bằng code.
+     - Mọi mail / Teams chưa đọc đều hiện. Mục không phải việc nằm trong danh sách gọn "Chưa đọc khác", có nút
+       Đã xem / Luôn quan trọng / Bỏ qua người gửi.
+     - Quy tắc agent mới:
+       - board: mọi work item của sprint hiện tại giao cho tôi, và work item có comment tag tôi (`@RecentMentions`);
+       - PR / build: liên quan tới tôi;
+       - Azure: chỉ 4xx / 5xx trong workspace được chỉ định.
+     - Card ADO được làm giàu: board-reader gọi thẳng `wit_work_item` `get_batch` lấy Priority, hạn, trạng thái,
+       sprint, point. Work item Done / Closed không thành việc. Gọi thẳng lỗi thì giữ kết quả của model (không tốn thêm credit).
+   - Chưa: "code lấy dữ liệu, model phán đoán" (chờ Work xác nhận gọi thẳng tool).
 3. **Quản lý cổng / agent** — **xong ở Home 2026-11-28** (`mock`):
    - `agenthub.local.json` (gitignore) cùng dạng mcp.json; không có file = cấu hình có sẵn + `.env` như cũ (`hub-config.ts`);
    - sơ đồ vẽ từ cấu hình, nhãn Agent / MCP + mô tả; nối dây agent → cổng, Delete để gỡ;
@@ -220,7 +231,11 @@ Judge chọn bằng `AGENTHUB_JUDGE` (`evals/judge.ts`): `copilot[:model]` (mặ
    - hồ sơ az riêng cho từng cổng Microsoft (ADO khác Azure);
    - bí mật của cổng tự tạo ở kho bí mật của OS (`@napi-rs/keyring`), file chỉ giữ `${input:<id>}`.
    - [Work] kiểm luồng đăng nhập thật trên Windows (handoff lần 13).
-5. **Eval** — khung xong ở Home 2026-11-28: `pnpm eval [--drafts] [--task <id>]`, 3 metric tính bằng code + G-Eval do judge
+5. **Eval** — Task `dev-morning-1` **đã verify** (Thành duyệt từng mục 2026-11-29; 20 mục nguồn: 11 việc, 5 chỉ hiện,
+   3 không được hiện, 1 lừa đảo). Từ các câu trả lời, quy tắc đổi: chỉ gộp card khi cùng hành động hoặc cùng work item / PR
+   (`sameAs`), mục chỉ nói về việc khác là card riêng có link "Liên quan" (`related`); có hạn hoàn thành là gấp; bị tag là
+   quan trọng; việc tồn từ sprint trước là việc gấp; work item Done không hiện; mail người gửi (kể cả CC) là việc;
+   đáp án có thêm "không được hiện" (`absent`) và ref dạng tiền tố (`azure:orders-law/5*`). Khung xong ở Home 2026-11-28: `pnpm eval [--drafts] [--task <id>]`, 3 metric tính bằng code + G-Eval do judge
    chấm, kết quả ở `evals/results/`. Có 1 Task mẫu (nháp, không tính). Chưa có Task đã verify: chờ Thành kể tình huống.
 
 ## 9. Định nghĩa xong M1

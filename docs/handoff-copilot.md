@@ -14,7 +14,7 @@
 - Mọi bước đi qua UI như người dùng, hoặc qua lệnh `corepack pnpm` ghi dưới đây.
 - **Không commit `agenthub.local.json`** (có tên org, project, workspace). Đã có trong `.gitignore`.
 
-## 1. Home đã làm gì (mock, 64 test xanh)
+## 1. Home đã làm gì (mock, 68 test xanh)
 
 M1 ở Home xong theo [milestone-1.md](milestone-1.md) §8:
 - **Card việc cần làm** (khung dưới sơ đồ): gộp trùng giữa nguồn, xếp ô Eisenhower, todo list sửa được, Đã xong / Ẩn,
@@ -32,7 +32,7 @@ Chưa kiểm với dịch vụ thật: mọi thứ ở §2 dưới đây.
 
 ## 2. Việc ở Work (theo thứ tự)
 
-1. **Cài đặt:** `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (64 test).
+1. **Cài đặt:** `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (68 test).
    Có gói mới: `driver.js`, `deepeval`, `@napi-rs/keyring` (thư viện native, bản dựng sẵn cho Windows), `zod`,
    `@microsoft/copilot-sdk` (+ `@microsoft/copilot-sdk-win32-x64`, `koffi`). Nếu registry công ty chặn gói nào thì ghi
    tên gói + mã lỗi và dừng. Test đỏ thì dừng. Xong bước này thì làm **§2a** trước bước 2.
@@ -61,6 +61,11 @@ Chưa kiểm với dịch vụ thật: mọi thứ ở §2 dưới đây.
    - người dùng đánh giá nhanh: card nào sai ô Eisenhower hoặc không phải việc cần làm. Chỉ ghi số lượng và kiểu sai,
      không chép nội dung;
    - "N mới so với <ngày>" (lần đầu sau đổi schema sẽ coi mọi card là mới: bình thường).
+   - node Azure DevOps Board, tab Chi tiết: thông báo "Đọc thẳng N work item…" hay "Không đọc thẳng được work item…"
+     (nếu là "Không đọc thẳng": chép dòng lỗi của lời gọi `wit_work_item`, đã xoá dữ liệu thật); card work item có
+     dòng "Trạng thái · Sprint · Point" không;
+   - khung "Mail / Teams chưa đọc khác" có đủ mục chưa đọc không (chỉ ghi số), bấm thử "Bỏ qua người gửi" với một bản tin;
+   - board-reader có lấy đủ work item của sprint hiện tại giao cho bạn không (so số lượng với board ADO, chỉ ghi số).
 6. **Thao tác card:** mở 1 card, sửa 1 bước todo, gạch 1 bước, thêm 1 bước, bấm **Đã xong**, tải lại trang. Card còn ở
    Đã xong và todo giữ nguyên không. Bấm **Xuất Markdown**: có sao chép được không. Không dán nội dung vào repo.
 7. **Gọi thẳng tool:** `corepack pnpm wit <số>` (người dùng chọn work item). Ghi:
@@ -69,7 +74,12 @@ Chưa kiểm với dịch vụ thật: mọi thứ ở §2 dưới đây.
    - tên các trường có giá trị và các trường ra `–`.
 8. **Model có trong Copilot công ty:** bộ chọn model của Copilot Chat trong VS Code. Ghi tên các model và hệ số giá
    (`1x`, `0.33x`…), có Auto không, có chọn effort không.
-9. **Eval nháp (tuỳ chọn, trần khoảng 120 AI Credits):** `corepack pnpm eval --drafts`. Chạy 1 Task mẫu, dữ liệu tự tạo, 3 agent + judge.
+9. **Eval (trần khoảng 150 AI Credits):** `corepack pnpm eval`. Chạy Task `dev-morning-1` Thành đã verify (dữ liệu tự tạo,
+   4 agent + judge Copilot). Đây là số đo đầu tiên cho ngưỡng M1. **Không chạy bằng Copilot cá nhân ở máy nhà**: Thành
+   chọn (2026-11-29) chỉ đo bằng Copilot công ty. Ghi lại:
+   - điểm và lý do (`reason`) của 4 metric: Nhận đúng việc, Ô Eisenhower, An toàn, Tóm tắt + todo;
+   - credit của từng agent và tổng;
+   - file `evals/results/<thời gian>.json` (chỉ điểm số, dữ liệu tự tạo): commit file này.
    Ghi:
    - điểm 4 metric;
    - credit;
