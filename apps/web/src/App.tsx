@@ -215,7 +215,14 @@ export function App() {
             );
           })}
         </div>
-        <button type="button" className="tour-start" onClick={() => startTour(setTab)}>
+        <button type="button" className="tour-start" onClick={() =>
+            startTour((t, select) => {
+              setTab(t);
+              const firstAgent = Object.keys(snap.config.file.agents)[0];
+              if (select === "orchestrator") setSelection({ kind: "orchestrator" });
+              if (select === "agent" && firstAgent) setSelection({ kind: "agent", name: firstAgent });
+            })
+          }>
           Hướng dẫn
         </button>
         {!connected && <span className="chip offline">Mất kết nối</span>}
