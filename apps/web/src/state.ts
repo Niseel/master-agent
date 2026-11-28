@@ -60,6 +60,8 @@ export interface ConfigView {
   error: string | null;
   gateKinds: GateKind[];
   agentKinds: AgentKind[];
+  /** Shared rules used when the user has not written their own. */
+  defaultRules: { important: string; urgent: string };
   /** Password inputs: whether the keychain has a value. */
   secrets: Record<string, boolean>;
 }

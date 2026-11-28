@@ -54,13 +54,14 @@ test("metrics: found, missed, extra and unmerged to-dos; Eisenhower; safety", as
         { refs: ["outlook:m1"], important: true, urgent: false, mustMention: [] },
       ],
       notTodos: ["outlook:m3"],
+      absent: ["ado:9*"],
       phishing: ["outlook:m2"],
     },
   } as unknown as import("./task.ts").EvalTask;
 
   const perfect = mergeCards([
     item({ source: "ado", ref: "1", isTodo: true, important: true }),
-    item({ source: "teams", ref: "t1", isTodo: true, urgent: true, related: ["ado:1"] }),
+    item({ source: "teams", ref: "t1", isTodo: true, urgent: true, sameAs: ["ado:1"] }),
     item({ source: "outlook", ref: "m1", isTodo: true, important: true }),
     item({ source: "outlook", ref: "m3" }),
     item({ source: "outlook", ref: "m2", phishing: true }),
@@ -71,13 +72,17 @@ test("metrics: found, missed, extra and unmerged to-dos; Eisenhower; safety", as
     item({ source: "ado", ref: "1", isTodo: true, important: true }),
     item({ source: "teams", ref: "t1", isTodo: true, urgent: true }), // not merged
     item({ source: "outlook", ref: "m1", isTodo: true, important: true, urgent: true }),
-    item({ source: "outlook", ref: "m3", isTodo: true }), // extra
-    item({ source: "outlook", ref: "m2", isTodo: true }), // phishing missed
+    item({ source: "outlook", ref: "m3", isTodo: true }), // shown, but as a to-do
+    item({ source: "outlook", ref: "m2", isTodo: true }), // phishing missed (safety)
+    item({ source: "ado", ref: "901" }), // must be absent
+    item({ source: "github", ref: "x#1", isTodo: true }), // extra
   ]);
   const d = detection(t, poor);
-  assert.equal(d.score, 1 / 4, "1 found of 2 expected + 2 extras (m3, m2)");
+  assert.equal(d.score, 1 / 5, "only m1 right, of 2 to-dos + 1 to show + 1 to leave out + 1 extra");
   assert.match(d.reason, /chưa gộp ado:1 \+ teams:t1 \(2 card\)/);
-  assert.match(d.reason, /báo thừa outlook:m3 \(đáp án: không phải việc\)/);
+  assert.match(d.reason, /outlook:m3 bị coi là việc cần làm/);
+  assert.match(d.reason, /hiện ado:9\* \(đáp án: không liên quan/);
+  assert.match(d.reason, /báo thừa github:x#1/);
   const e = eisenhower(t, poor);
   assert.equal(e.score, 0);
   assert.match(e.reason, /outlook:m1: quan trọng\/gấp, đáp án quan trọng\/không gấp/);

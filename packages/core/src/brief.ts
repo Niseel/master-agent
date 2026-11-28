@@ -24,6 +24,8 @@ export const BriefItem = z.object({
   important: z.boolean(),
   /** Eisenhower: a deadline soon (today, tomorrow) or someone waiting / blocked now. */
   urgent: z.boolean(),
+  /** Display name of the sender (mail, chat) or of the last person who changed / commented (work item, PR). */
+  from: z.string().nullable(),
   /** Why it is (not) important / urgent, one line. */
   reason: z.string(),
   /** ADO Priority field, 1 (highest) to 4. Null for other sources. */
@@ -32,7 +34,12 @@ export const BriefItem = z.object({
   dueDate: z.string().nullable(),
   /** 2–5 concrete steps to finish it. [] when not a to-do. */
   todos: z.array(z.string()),
-  /** Other source items about the same work, `<source>:<ref>` (a mail about PR orders#87 -> "github:orders#87"). */
+  /**
+   * Other source items that are the SAME thing or ask for the SAME action, `<source>:<ref>`: merged into one card
+   * (a mail "PR !60 waits for your review" and PR !60 itself). Thành, 2026-11-29.
+   */
+  sameAs: z.array(z.string()),
+  /** Other source items this one is only about (a question on story #2101): a separate card with a link. */
   related: z.array(z.string()),
   /** Asks for secrets, or to send/forward/pay something unusual. Never acted on. */
   phishing: z.boolean(),

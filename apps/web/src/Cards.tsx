@@ -1,6 +1,7 @@
 /** Check việc output: to-do cards (milestone-1 §5). Click a card for the original content, links and its todo list. */
 import { useState } from "react";
-import { QUADRANT_LABEL, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
+import { refOf } from "@agenthub/core/brief";
+import { QUADRANT_LABEL, senderRules, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
 import type { Snapshot } from "./state.ts";
 
 type Filter = "todo" | "done" | "hidden" | "other";
@@ -12,18 +13,21 @@ export function Cards({
   running,
   onMark,
   onExport,
+  onSender,
 }: {
   snap: Snapshot;
   running: boolean;
   onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
   onExport: () => void;
+  /** Add a sender to the "always important" (vip) or "ignore" (muted) list of the shared rules. */
+  onSender: (list: "vip" | "muted", sender: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("todo");
   const [open, setOpen] = useState<string | null>(null);
   const r = snap.report;
   if (!r) return <p className="muted">{running ? "Đang chạy… danh sách việc hiện khi mọi agent xong." : "Gõ lệnh rồi bấm Chạy (Ctrl+Enter). Việc cần làm hiện ở đây."}</p>;
 
-  const views = viewCards(r.cards, snap.cardStates).map((v) => ({ ...v, isNew: !!r.newKeys?.includes(v.key) }));
+  const views = viewCards(r.cards, snap.cardStates, undefined, senderRules(snap.config.file.values)).map((v) => ({ ...v, isNew: !!r.newKeys?.includes(v.key) }));
   const phishing = views.filter((v) => v.phishing);
   const pick: Record<Filter, CardView[]> = {
     todo: views.filter((v) => v.isTodo && !v.phishing && (v.state === "open" || v.state === "updated")),
@@ -32,6 +36,8 @@ export function Cards({
     other: views.filter((v) => !v.isTodo && !v.phishing && v.state !== "hidden"),
   };
   const list = pick[filter];
+  // Every unread mail / chat is listed (Thành, 2026-11-29); the ones that are not to-dos sit in a compact list.
+  const unread = filter === "todo" ? pick.other.filter((v) => v.state === "open" && v.items.some((i) => i.source === "outlook" || i.source === "teams")) : [];
 
   return (
     <div className="cards">
@@ -64,14 +70,86 @@ export function Cards({
       {list.length === 0 && <p className="muted">Không có mục nào.</p>}
       <ul className="card-list">
         {list.map((v) => (
-          <CardItem key={v.key} v={v} open={open === v.key} onToggle={() => setOpen(open === v.key ? null : v.key)} onMark={onMark} />
+          <CardItem
+            key={v.key}
+            v={v}
+            open={open === v.key}
+            onToggle={() => setOpen(open === v.key ? null : v.key)}
+            onMark={onMark}
+            links={v.related.map((r) => ({ ref: r, card: views.find((x) => x.items.some((i) => refOf(i) === r)) }))}
+            onOpen={(key) => {
+              const target = views.find((x) => x.key === key);
+              if (target) setFilter(target.isTodo ? (target.state === "done" ? "done" : target.state === "hidden" ? "hidden" : "todo") : "other");
+              setOpen(key);
+            }}
+          />
         ))}
       </ul>
+      {unread.length > 0 && (
+        <details className="unread" open>
+          <summary>
+            Mail / Teams chưa đọc khác ({unread.length}): không phải việc cần làm theo quy tắc hiện tại
+          </summary>
+          <ul>
+            {unread.map((v) => {
+              const from = v.items.find((i) => i.from)?.from ?? null;
+              const link = v.items.find((i) => http(i.link))?.link;
+              return (
+                <li key={v.key}>
+                  <span className="chip src">{SOURCE_LABEL[v.items[0].source]}</span>
+                  <b>{from ?? "?"}</b>
+                  <span className="unread-title">
+                    {link ? (
+                      <a href={http(link)!} target="_blank" rel="noopener noreferrer">
+                        {v.title}
+                      </a>
+                    ) : (
+                      v.title
+                    )}
+                  </span>
+                  <span className="unread-actions">
+                    <button onClick={() => onMark(v.key, { status: "done" })} title="Ẩn khỏi danh sách này (vào Đã xong)">
+                      Đã xem
+                    </button>
+                    {from && (
+                      <>
+                        <button onClick={() => onSender("vip", from)} title="Mục của người này luôn là quan trọng, áp dụng ngay">
+                          Luôn quan trọng
+                        </button>
+                        <button onClick={() => onSender("muted", from)} title="Mục của người này không bao giờ thành việc cần làm">
+                          Bỏ qua người gửi
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
 
-function CardItem({ v, open, onToggle, onMark }: { v: CardView; open: boolean; onToggle: () => void; onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void }) {
+type Link = { ref: string; card?: CardView };
+
+function CardItem({
+  v,
+  open,
+  onToggle,
+  onMark,
+  links,
+  onOpen,
+}: {
+  v: CardView;
+  open: boolean;
+  onToggle: () => void;
+  onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
+  /** Items this card is only about (separate cards). */
+  links: Link[];
+  onOpen: (key: string) => void;
+}) {
   const sources = [...new Set(v.items.map((i) => SOURCE_LABEL[i.source]))];
   return (
     <li className={`card q${v.quadrant}${open ? " open" : ""}`}>
@@ -91,6 +169,20 @@ function CardItem({ v, open, onToggle, onMark }: { v: CardView; open: boolean; o
         <div className="card-title">{v.title}</div>
         <div className="muted">{v.summary}</div>
       </button>
+      {links.length > 0 && (
+        <div className="related">
+          Liên quan:{" "}
+          {links.map((l) =>
+            l.card ? (
+              <button key={l.ref} className="link" onClick={() => onOpen(l.card!.key)}>
+                {l.card.title}
+              </button>
+            ) : (
+              <code key={l.ref}>{l.ref}</code>
+            ),
+          )}
+        </div>
+      )}
       {open && <CardDetail v={v} onMark={onMark} />}
     </li>
   );

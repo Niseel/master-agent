@@ -13,8 +13,8 @@ import {
 import { MIN_SESSION_CREDITS, windowPrompt, type AgentSpec } from "../agents.ts";
 export { MIN_SESSION_CREDITS };
 import { az } from "../auth.ts";
-import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
-import { DIRECT_READ_FAILED, DIRECT_READ_OK, WorkItem, workItemFrom } from "../wit.ts";
+import { AgentResult, dropEmpty, droppedText, type BriefItem } from "../brief.ts";
+import { DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
 import { audit, decide, denyHint } from "../security.ts";
@@ -163,7 +163,7 @@ export class SdkRuntime implements AgentRuntime {
         const result = await s.sendAndWait({ prompt }, AgentResult, this.cfg.timeoutMs);
         const { items, dropped } = dropEmpty(result.items);
         if (dropped) q.push({ type: "message", agent: a.name, text: droppedText(dropped) });
-        q.push({ type: "agent.result", agent: a.name, items });
+        q.push({ type: "agent.result", agent: a.name, items: await this.enrich(s, a, items, q) });
       }
       q.push({ type: "agent.completed", agent: a.name, durationMs: Date.now() - t0 });
     } catch (e) {
@@ -177,28 +177,43 @@ export class SdkRuntime implements AgentRuntime {
   }
 
   /**
-   * `directRead` of wit-reader: call the tool without a model turn (SDK `rpc.mcp.callTool`, experimental: [Work]
-   * verify) and read the fields in code, so the text stays verbatim. null = fall back to the model.
+   * One tool call the runtime makes itself, without a model turn (SDK `rpc.mcp.callTool`, experimental: [Work]
+   * verify). Still goes through decide() and the audit, and shows on the graph like any call. null = failed or denied.
    */
-  private async directWorkItem(s: CopilotSession, a: AgentSpec, q: EventQueue<HubEvent>): Promise<WorkItem | null> {
-    if (!a.directRead) return null;
-    const { server, tool, args } = a.directRead;
+  private async direct(s: CopilotSession, a: AgentSpec, server: string, tool: string, args: Record<string, unknown>, q: EventQueue<HubEvent>): Promise<unknown | null> {
     const { decision, reason } = decide(a, `${server}-${tool}`);
     audit(this.cfg.root, { agent: a.name, tool: `${server}-${tool}`, args, decision, reason });
     if (decision !== "allow") return null;
     const callId = randomUUID();
     q.push({ type: "tool.started", agent: a.name, server, tool, callId });
-    let r: WorkItem | null = null;
     try {
       const res = await s.rpc.mcp.callTool({ serverName: server, toolName: tool, arguments: args as JsonValue });
       const error = !res ? "Không có kết quả" : res.isError ? JSON.stringify(res.content ?? res).slice(0, 300) : undefined;
       q.push({ type: "tool.completed", callId, ok: !error, ...(error ? { error } : {}) });
-      if (!error) r = workItemFrom(res);
+      return error ? null : res;
     } catch (e) {
       q.push({ type: "tool.completed", callId, ok: false, error: errMsg(e) });
+      return null;
     }
+  }
+
+  /** `directRead` of wit-reader: the fields read in code, so the text stays verbatim. null = fall back to the model. */
+  private async directWorkItem(s: CopilotSession, a: AgentSpec, q: EventQueue<HubEvent>): Promise<WorkItem | null> {
+    if (!a.directRead) return null;
+    const res = await this.direct(s, a, a.directRead.server, a.directRead.tool, a.directRead.args, q);
+    const r = res ? workItemFrom(res) : null;
     q.push({ type: "message", agent: a.name, text: r ? DIRECT_READ_OK : DIRECT_READ_FAILED });
     return r;
+  }
+
+  /** board-reader: its work items' own fields, read directly (no AI Credits). On failure the model's items stay as they are. */
+  private async enrich(s: CopilotSession, a: AgentSpec, items: BriefItem[], q: EventQueue<HubEvent>): Promise<BriefItem[]> {
+    const ids = a.enrichWorkItems ? workItemIds(items) : [];
+    if (!ids.length) return items;
+    const res = await this.direct(s, a, a.enrichWorkItems!, "wit_work_item", { action: "get_batch", ids, ...(this.cfg.ado.project ? { project: this.cfg.ado.project } : {}) }, q);
+    const found = res ? workItemsFrom(res) : [];
+    q.push({ type: "message", agent: a.name, text: found.length ? ENRICH_OK(found.length) : ENRICH_FAILED });
+    return found.length ? enrichFromWorkItems(items, found) : items;
   }
 
   /** hooks.handlers.onPreToolUse: the tool gate. Readers only: allow or deny, never wait. */

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { refOf, type BriefItem } from "./brief.ts";
-import { mergeCards, QUADRANT_LABEL, SOURCE_LABEL, viewCards, type Card, type CardView, type Quadrant } from "./cards.ts";
+import { mergeCards, QUADRANT_LABEL, SOURCE_LABEL, viewCards, type Card, type CardView, type Quadrant, type SenderRules } from "./cards.ts";
 import type { HubConfig } from "./config.ts";
 import type { HubEvent } from "./events.ts";
 import { DENIED_PREFIX, findHint, hint } from "./hints.ts";
@@ -104,8 +104,8 @@ function card(c: CardView) {
 </li>`;
 }
 
-export function renderReport(r: BriefReport): string {
-  const views = viewCards(r.cards, {}).map((v) => ({ ...v, isNew: !!r.newKeys?.includes(v.key) }));
+export function renderReport(r: BriefReport, rules?: SenderRules): string {
+  const views = viewCards(r.cards, {}, undefined, rules).map((v) => ({ ...v, isNew: !!r.newKeys?.includes(v.key) }));
   const todo = views.filter((v) => v.isTodo && !v.phishing);
   const other = views.filter((v) => !v.isTodo && !v.phishing);
   const phishing = views.filter((v) => v.phishing);
@@ -150,7 +150,7 @@ ${r.blocked?.length ? `<h2>Đã chặn</h2><ul>${r.blocked.map((b) => `<li class
  * Build the report from a run's events and write <AGENTHUB_REPORT_DIR or root/reports>/brief-YYYY-MM-DD.html.
  * mock/byok runs get a suffix (brief-YYYY-MM-DD-mock.html), so trying the mock at Work never overwrites the real report.
  */
-export function saveReport(cfg: Pick<HubConfig, "root" | "runtime" | "maxAiCredits">, events: HubEvent[], durationMs: number, now = new Date(), stopped = false) {
+export function saveReport(cfg: Pick<HubConfig, "root" | "runtime" | "maxAiCredits">, events: HubEvent[], durationMs: number, now = new Date(), stopped = false, rules?: SenderRules) {
   const date = now.toISOString().slice(0, 10);
   const dir = process.env.AGENTHUB_REPORT_DIR || path.join(cfg.root, "reports");
   const suffix = cfg.runtime === "copilot" ? "" : `-${cfg.runtime}`;
@@ -163,7 +163,7 @@ export function saveReport(cfg: Pick<HubConfig, "root" | "runtime" | "maxAiCredi
   }
   const file = path.join(dir, `brief-${date}${suffix}.html`);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(file, renderReport(report));
+  writeFileSync(file, renderReport(report, rules));
   // Items only (no failures/warnings): what the next day compares against. Stays local (reports/ is gitignored).
   // A run stopped midway has partial items: keep the day's earlier memory.
   if (!stopped) writeFileSync(path.join(dir, `brief-${date}${suffix}.json`), JSON.stringify({ date, runtime: cfg.runtime, items: report.items }, null, 2));

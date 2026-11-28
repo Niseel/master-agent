@@ -14,6 +14,7 @@ const reader: AgentSpec = {
   displayName: "x",
   description: "",
   todoRule: "",
+  role: "",
   prompt: "",
   task: "",
   mcpServers: { workiq: { command: "x" } },

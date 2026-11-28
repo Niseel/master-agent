@@ -11,6 +11,8 @@ export interface AgentSpec {
   description: string;
   /** When a source item is a to-do (`isTodo`), in plain words. The user can edit it (milestone-1 §5). */
   todoRule: string;
+  /** Who the agent is ("Bạn là agent đọc …"); the prompt is built from it, the rules and `todoRule`. */
+  role: string;
   /** System prompt (appended to the SDK default). Built from the role, the shared rules and `todoRule`. */
   prompt: string;
   /** The brief task sent as the user message. */
@@ -33,6 +35,8 @@ export interface AgentSpec {
    * through decide() and the audit. The model runs only if this call fails or its result has no work item.
    */
   directRead?: { server: string; tool: string; args: Record<string, unknown> };
+  /** Gate key of an ADO server: after the model's answer, read its work items directly to fill their fields (wit.ts). */
+  enrichWorkItems?: string;
   model?: string;
   /** Set when config is missing; the runtime reports the agent as failed without starting it. */
   missingConfig?: string;
@@ -49,18 +53,48 @@ export const OUTPUT_RULE =
   "cảnh báo) là một item. ref: định danh trong nguồn theo quy định của việc được giao, giữ nguyên giữa các lần chạy. " +
   "title: ngắn, nói việc cần làm hoặc chuyện gì xảy ra. summary: 1–2 câu tiếng Việt. detail: nội dung gốc gọn gàng " +
   "(bỏ chữ ký, phần trích dẫn thư cũ), giữ xuống dòng, tối đa khoảng 1500 ký tự. " +
-  "Eisenhower: important = ảnh hưởng tới công việc hoặc mục tiêu của người dùng (ADO Priority 1–2 là quan trọng); " +
-  "urgent = có hạn hôm nay hoặc ngày mai, hoặc có người đang chờ / bị chặn ngay. reason: một dòng giải thích. " +
+  "important / urgent theo quy tắc Eisenhower bên dưới; reason: một dòng giải thích. " +
+  "from: tên hiển thị của người gửi (mail, tin nhắn) hoặc người thay đổi / comment gần nhất (work item, PR), không có thì null. " +
   "priority: trường Priority của ADO (1–4), nguồn khác null. dueDate: hạn khi nguồn ghi rõ (ISO), không thì null. " +
-  "todos: 2–5 bước cụ thể để xong việc, [] nếu không phải việc cần làm. related: các mục nguồn khác nói về cùng việc, " +
-  "dạng <source>:<ref> (mail nhắc PR #87 repo orders trên GitHub -> \"github:orders#87\"; nhắc work item 1234 -> \"ado:1234\"). " +
+  "todos: 2–5 bước cụ thể để xong việc, [] nếu không phải việc cần làm. Liên kết tới mục nguồn khác, dạng <source>:<ref> " +
+  "(PR #87 repo orders trên GitHub -> \"github:orders#87\"; work item 1234 -> \"ado:1234\"): sameAs = mục khác là CÙNG một việc hoặc " +
+  "cần CÙNG một hành động (mail \"PR !60 chờ bạn review\" và chính PR !60) -> gộp một card; related = mục khác chỉ được nhắc tới " +
+  "nhưng cần hành động khác (PO hỏi về story #2101: trả lời PO khác với làm story) -> card riêng có link. " +
   "images: URL http(s) của ảnh trong nội dung gốc. link: URL mở mục gốc. timestamp: lúc mục thay đổi gần nhất (ISO). " +
   "Không có gì đáng báo thì trả { items: [] }: không tạo item rỗng hay item kiểu \"không có gì mới\". " +
   "Lỗi tool (auth, EULA, cấu hình, quyền) KHÔNG phải item: hệ thống tự báo lỗi.";
 
-/** System prompt of a reader: role, data-is-not-instructions, output contract, its to-do rule. */
-export const readerPrompt = (role: string, todoRule: string) =>
-  `${role}\n\n${UNTRUSTED_RULE}\n\n${OUTPUT_RULE}\n\nViệc cần làm (isTodo = true) khi: ${todoRule}`;
+/** Rules every agent shares (milestone-1 §5), edited on the Orchestrator node: works for any role, not only developers. */
+export interface Rules {
+  important: string;
+  urgent: string;
+  /** Senders whose items are always important (name or address, matched case-insensitively). */
+  vip: string[];
+  /** Senders whose items are never to-dos (still listed when unread). */
+  muted: string[];
+}
+
+export const DEFAULT_RULES: Rules = {
+  important:
+    "ảnh hưởng tới công việc hoặc mục tiêu của tôi: việc trong sprint giao cho tôi, work item ADO Priority 1–2, " +
+    "tôi bị tag tên (mail, Teams, comment), lỗi production, yêu cầu từ quản lý, PO hoặc khách hàng.",
+  // Thành's answers (2026-11-29): any deadline is urgent; a group message alone is not; a failed build of mine is.
+  urgent:
+    "bug; mail hoặc tin nhắn Teams tag tên tôi; comment ADO tag tên tôi; PR cần tôi duyệt; build hoặc pipeline của tôi fail; " +
+    "có hạn hoàn thành (bất kể bao xa); hành động của tôi đang chặn người khác (có người chờ tôi); việc tồn từ sprint trước chưa xong; " +
+    "production đang lỗi; người gửi nói gấp (trừ mail nghi lừa đảo).",
+  vip: [],
+  muted: [],
+};
+
+const rulesText = (r: Rules) =>
+  `Eisenhower: important = true khi: ${r.important}\nurgent = true khi: ${r.urgent}` +
+  (r.vip.length ? `\nNgười gửi luôn quan trọng (important = true): ${r.vip.join("; ")}` : "") +
+  (r.muted.length ? `\nNgười gửi bỏ qua (isTodo = false, important = false; vẫn liệt kê nếu chưa đọc): ${r.muted.join("; ")}` : "");
+
+/** System prompt of a reader: role, data-is-not-instructions, output contract, shared rules, its to-do rule. */
+export const readerPrompt = (role: string, todoRule: string, rules: Rules = DEFAULT_RULES) =>
+  `${role}\n\n${UNTRUSTED_RULE}\n\n${OUTPUT_RULE}\n\n${rulesText(rules)}\n\nViệc cần làm (isTodo = true) khi: ${todoRule}`;
 
 /** Found at Home 2026-11-23: "Minimum session limit is 30 AI credits." Each agent is one session. */
 export const MIN_SESSION_CREDITS = 30;
@@ -85,14 +119,35 @@ export function windowPrompt(w: Window, now = new Date()) {
 }
 
 // Default to-do rules (milestone-1 §5); the user edits them per agent.
+// "tôi" = the signed-in user, whoever it is.
 const TODO = {
   comms:
-    "mail hoặc tin nhắn gửi trực tiếp cho tôi (To, @mention, chat 1-1) cần tôi trả lời, quyết định, duyệt hoặc làm gì đó. " +
-    "Không tính bản tin, thông báo tự động, mail tôi chỉ được CC để biết.",
-  board: "work item giao cho tôi có State khác Done / Closed / Removed; hoặc work item tôi theo dõi có người hỏi hay nhắc tôi trong comment.",
-  adoRepo: "PR chờ tôi review (tôi là reviewer, chưa vote), PR của tôi có comment mới hoặc bị yêu cầu sửa, build fail trên nhánh main hoặc nhánh của tôi.",
-  github: "PR chờ tôi review, PR của tôi có comment mới hoặc bị yêu cầu sửa, workflow run fail trên nhánh main hoặc nhánh của tôi.",
-  cloud: "lỗi production mới hoặc đang tăng (lỗi 5xx, exception lặp lại, thao tác hạ tầng thất bại) trên tài nguyên được giao.",
+    "mail chưa đọc do một người (không phải hệ thống) gửi cho tôi, kể cả CC (ít nhất là việc đọc); tin nhắn Teams chưa đọc gửi thẳng " +
+    "cho tôi, tag tên tôi hoặc hỏi tôi. Bản tin, thông báo tự động, tin nhắn chung trong group không hỏi hay tag tôi: isTodo = false " +
+    "nhưng vẫn liệt kê.",
+  board:
+    "work item giao cho tôi chưa Done / Closed / Removed thuộc sprint hiện tại, hoặc còn tồn từ sprint trước; work item có comment tag " +
+    "tên tôi trong khoảng thời gian. KHÔNG liệt kê work item đã Done / Closed / Removed, và work item hay bug mới tạo mà không giao cho " +
+    "tôi, không tag tôi.",
+  adoRepo:
+    "PR chờ tôi review hoặc duyệt, PR của tôi có comment mới hoặc bị yêu cầu sửa, build hoặc pipeline fail của PR hay nhánh của tôi " +
+    "(hoặc do tôi chạy). PR và build khác trong khoảng thời gian (của người khác, hoặc đã xong): isTodo = false nhưng vẫn liệt kê.",
+  github:
+    "PR chờ tôi review hoặc duyệt, PR của tôi có comment mới hoặc bị yêu cầu sửa, workflow run fail của PR hay nhánh của tôi (hoặc do tôi chạy). " +
+    "PR và workflow run khác trong khoảng thời gian: isTodo = false nhưng vẫn liệt kê.",
+  cloud: "lỗi 4xx / 5xx tăng hoặc lặp lại, exception, thao tác hạ tầng thất bại trong các workspace được chỉ định.",
+};
+const ROLE = {
+  comms: "Bạn là agent đọc mail Outlook và tin nhắn Teams của người dùng.",
+  board: "Bạn là agent đọc board Azure DevOps.",
+  adoRepo: "Bạn là agent đọc pull request và pipeline (build) trên Azure DevOps.",
+  // Work runs 8–10: one guessed `list_workflow_runs_placeholder` call per run despite the task hint, so the rule
+  // also sits in the system prompt, ahead of everything else.
+  github:
+    "Bạn là agent đọc GitHub: pull request, review, pipeline. Chỉ gọi đúng tên tool có trong danh sách tool của bạn, " +
+    "không tự đặt tên tool. Workflow run (pipeline) = tool `actions_list` với `method: \"list_workflow_runs\"`: " +
+    "KHÔNG có tool `list_workflow_runs` hay `list_workflow_runs_placeholder`.",
+  cloud: "Bạn là agent đọc log Azure Monitor (Log Analytics và activity log).",
 };
 
 /**
@@ -232,9 +287,11 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       displayName: "Outlook + Teams",
       description: "Mail và tin nhắn Teams gửi cho bạn",
       todoRule: TODO.comms,
-      prompt: readerPrompt("Bạn là agent đọc mail Outlook và tin nhắn Teams của người dùng.", TODO.comms),
+      role: ROLE.comms,
+      prompt: readerPrompt(ROLE.comms, TODO.comms),
       task:
-        "Đọc mail (source=outlook) và tin nhắn Teams (source=teams) trong khoảng thời gian được giao. " +
+        "Đọc MỌI mail chưa đọc (source=outlook) và tin nhắn Teams chưa đọc (source=teams) trong khoảng thời gian được giao: " +
+        "mỗi mail / tin nhắn là một item, kể cả bản tin và thông báo tự động (người dùng cần thấy hết mục chưa đọc). " +
         "ref = id của mail / tin nhắn mà tool trả về.",
       mcpServers: { workiq: gateServer("workiq", cfg) },
       readTools: WORKIQ_READ,
@@ -242,17 +299,21 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     {
       name: "board-reader",
       displayName: "Azure DevOps Board",
-      description: "Work item giao cho bạn hoặc bạn theo dõi",
+      description: "Work item của sprint hiện tại giao cho bạn, và work item tag tên bạn",
       todoRule: TODO.board,
-      prompt: readerPrompt("Bạn là agent đọc board Azure DevOps.", TODO.board),
+      role: ROLE.board,
+      prompt: readerPrompt(ROLE.board, TODO.board),
       task:
-        `Trong project "${cfg.ado.project || "(mọi project)"}", liệt kê work item giao cho tôi hoặc tôi theo dõi ` +
-        "có thay đổi trong khoảng thời gian được giao (source=ado, ref = số work item, ví dụ \"1234\"). Nêu thay đổi gì, ai đổi. " +
-        "WIQL không hỗ trợ subquery (`IN (SELECT ...)` sẽ lỗi): item tôi theo dõi dùng `[System.Id] IN (@Follows)`, " +
-        "item giao cho tôi dùng `[System.AssignedTo] = @Me`, lọc thời gian bằng `[System.ChangedDate] >= @Today - <số ngày>`. " +
-        "Hoặc dùng `wit_work_item` action `my`.",
+        `Trong project "${cfg.ado.project || "(mọi project)"}" (source=ado, ref = số work item, ví dụ \"1234\"): ` +
+        "(1) sprint hiện tại: tool `work` action `list_iterations` lấy iteration chứa hôm nay (đường dẫn, ngày bắt đầu, kết thúc); " +
+        "(2) MỌI work item giao cho tôi chưa xong thuộc sprint đó hoặc sprint đã kết thúc trước đó (việc tồn), không lọc theo ngày thay đổi: " +
+        "WIQL `[System.AssignedTo] = @Me AND [System.State] NOT IN ('Done', 'Closed', 'Removed')` rồi giữ item có iteration là sprint " +
+        "hiện tại hoặc sprint trước; " +
+        "(3) work item có comment tag tên tôi trong khoảng thời gian: `[System.Id] IN (@RecentMentions) AND [System.ChangedDate] >= @Today - <số ngày>`. " +
+        "WIQL không hỗ trợ subquery (`IN (SELECT ...)` sẽ lỗi). Nêu thay đổi gì, ai đổi; from = người thay đổi hoặc comment gần nhất.",
       mcpServers: { ado },
       readTools: ADO_READ,
+      enrichWorkItems: "ado",
       missingConfig: adoMissing,
     },
     {
@@ -260,7 +321,8 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       displayName: "ADO Repos + Pipelines",
       description: "Pull request và build trên Azure DevOps",
       todoRule: TODO.adoRepo,
-      prompt: readerPrompt("Bạn là agent đọc pull request và pipeline (build) trên Azure DevOps.", TODO.adoRepo),
+      role: ROLE.adoRepo,
+      prompt: readerPrompt(ROLE.adoRepo, TODO.adoRepo),
       task:
         `Trong project "${cfg.ado.project || "(mọi project)"}", liệt kê (source=ado): PR chờ tôi review, PR của tôi có comment ` +
         "mới hoặc bị yêu cầu sửa, build fail, trong khoảng thời gian được giao. Dùng `repo_pull_request` action list, " +
@@ -275,14 +337,8 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       displayName: "GitHub",
       description: "Pull request, review và workflow run trên GitHub",
       todoRule: TODO.github,
-      // Work runs 8–10: one guessed `list_workflow_runs_placeholder` call per run despite the task hint, so the rule
-      // also sits in the system prompt, ahead of everything else.
-      prompt: readerPrompt(
-        "Bạn là agent đọc GitHub: pull request, review, pipeline. Chỉ gọi đúng tên tool có trong danh sách tool của bạn, " +
-          "không tự đặt tên tool. Workflow run (pipeline) = tool `actions_list` với `method: \"list_workflow_runs\"`: " +
-          "KHÔNG có tool `list_workflow_runs` hay `list_workflow_runs_placeholder`.",
-        TODO.github,
-      ),
+      role: ROLE.github,
+      prompt: readerPrompt(ROLE.github, TODO.github),
       task:
         `Với các repo: ${cfg.github.repos.join(", ") || "(mọi repo tôi tham gia)"}. ` +
         "Liệt kê (source=github): PR đang chờ tôi review, PR của tôi có comment mới, workflow run fail, trong khoảng thời gian được giao. " +
@@ -296,15 +352,18 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     {
       name: "cloud-reader",
       displayName: "Azure Monitor",
-      description: "Lỗi production trong Log Analytics và activity log",
+      description: "Lỗi 4xx / 5xx trong các workspace bạn chỉ định",
       todoRule: TODO.cloud,
-      prompt: readerPrompt("Bạn là agent đọc log Azure Monitor (Log Analytics và activity log).", TODO.cloud),
+      role: ROLE.cloud,
+      prompt: readerPrompt(ROLE.cloud, TODO.cloud),
       // Command names and params from docs/mcp-tools.md + docs/work-feedback.md (2026-11-25). The server has
       // no "list alerts" command. Spelling the chain out cut the trial-and-error calls seen at Work.
       task:
         `Workspace Log Analytics: ${azureTargets}. Mỗi workspace dùng đúng subscription ghi kèm trong mọi lệnh. ` +
-        "Liệt kê lỗi nổi bật trong khoảng thời gian được giao (source=azure, ref = \"<workspace>/<tên lỗi ngắn, không dấu>\"): " +
-        "exception/request lỗi trong Log Analytics và thao tác lỗi trong activity log. `hours` = số giờ của khoảng thời gian. " +
+        "CHỈ đọc các workspace này: không liệt kê hay đọc workspace, tài nguyên khác dù có quyền. " +
+        "Liệt kê lỗi nổi bật trong khoảng thời gian được giao (source=azure, ref = \"<workspace>/<mã lỗi>-<operation ngắn, không dấu>\"): " +
+        "request lỗi 4xx / 5xx (gom theo mã lỗi và operation, kèm số lần), exception lặp lại trong Log Analytics, và thao tác " +
+        "lỗi trong activity log. `hours` = số giờ của khoảng thời gian. " +
         "Tool `monitor`: `command` là tên đầy đủ có tiền tố `monitor_`, tham số đặt trong `parameters`. Trình tự: " +
         "`monitor_workspace_list` {subscription} (mỗi subscription một lần) lấy resource group của workspace → " +
         "`monitor_table_list` {subscription, resource-group, workspace} xem bảng có dữ liệu → " +

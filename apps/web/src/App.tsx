@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { hint } from "@agenthub/core/hints";
 import * as api from "./api.ts";
 import { startTour } from "./tour.ts";
+import { RULE_KEYS } from "@agenthub/core/cards";
 import { Cards } from "./Cards.tsx";
-import { AgentForm, Catalog, GateForm } from "./Config.tsx";
+import { AgentForm, Catalog, GateForm, RulesForm } from "./Config.tsx";
 import { Graph, SERVER_LABEL, STATUS_LABEL, type Selection } from "./Graph.tsx";
 import { addToConfig, authState, derive, type Call, type CatalogItem, type Snapshot, type View } from "./state.ts";
 
@@ -239,7 +240,7 @@ export function App() {
             view={view}
             running={running}
             selection={selection}
-            onSelect={(s) => (setSelection(s), setTab(tab === "auth" || (tab === "config" && s.kind === "orchestrator") ? "detail" : tab))}
+            onSelect={(s) => (setSelection(s), setTab(tab === "auth" ? "detail" : tab))}
             onChange={saveConfig}
             onDropItem={(data) => addItem(JSON.parse(data) as CatalogItem)}
           />
@@ -268,7 +269,7 @@ export function App() {
               ) : selection.kind === "agent" ? (
                 <AgentForm name={selection.name} config={snap.config} problem={snap.agents.find((a) => a.name === selection.name)?.missingConfig ?? null} onSave={saveConfig} />
               ) : (
-                <p className="muted detail">Bấm một agent hoặc cổng MCP trên sơ đồ để sửa. Bấm "＋ Thêm cổng / agent" để thêm mới; kéo dây từ agent sang cổng để nối.</p>
+                <RulesForm config={snap.config} onSave={saveConfig} />
               ))}
             {tab === "auth" && (
               <AuthPanel
@@ -297,7 +298,18 @@ export function App() {
 
       <section className="report" aria-label="Việc cần làm" data-tour="report">
         {copied && <div className="toast">Đã sao chép danh sách việc (Markdown)</div>}
-        <Cards snap={snap} running={running} onMark={(key, change) => act(() => api.markCard(key, change))} onExport={exportMd} />
+        <Cards
+          snap={snap}
+          running={running}
+          onMark={(key, change) => act(() => api.markCard(key, change))}
+          onExport={exportMd}
+          onSender={(list, sender) => {
+            const key = list === "vip" ? RULE_KEYS.vip : RULE_KEYS.muted;
+            const cur = snap.config.file.values[key] ?? "";
+            if (cur.split("\n").map((x) => x.trim()).includes(sender)) return;
+            saveConfig({ ...snap.config.file, values: { ...snap.config.file.values, [key]: [cur.trim(), sender].filter(Boolean).join("\n") } });
+          }}
+        />
       </section>
     </div>
   );

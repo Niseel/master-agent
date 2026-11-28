@@ -9,8 +9,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { MCPServerConfig } from "@microsoft/copilot-sdk";
 import { z } from "zod";
-import { gateProblem, gateServer, GATE_TOOLS, readerAgents, readerPrompt, type AgentSpec, type GatePreset } from "./agents.ts";
+import { DEFAULT_RULES, gateProblem, gateServer, GATE_TOOLS, readerAgents, readerPrompt, type AgentSpec, type GatePreset, type Rules } from "./agents.ts";
+import { RULE_KEYS, senderRules } from "./cards.ts";
 import { normalizeRepo, type HubConfig } from "./config.ts";
+export { RULE_KEYS };
 import { looksLikeWrite } from "./security.ts";
 
 const KEY = /^[a-z][a-z0-9_]{0,30}$/;
@@ -98,6 +100,15 @@ export function saveHubFile(cfg: HubConfig, file: HubFile) {
   writeFileSync(hubFilePath(cfg.root), JSON.stringify(file, null, 2) + "\n");
 }
 
+/** The shared rules: the user's values over the defaults. */
+export function rulesFrom(values: Record<string, string>): Rules {
+  return {
+    important: values[RULE_KEYS.important]?.trim() || DEFAULT_RULES.important,
+    urgent: values[RULE_KEYS.urgent]?.trim() || DEFAULT_RULES.urgent,
+    ...senderRules(values),
+  };
+}
+
 /** HubConfig with the preset gates' values applied (the file wins over .env). */
 export function effectiveConfig(cfg: HubConfig, file: HubFile): HubConfig {
   const v = file.values;
@@ -132,6 +143,7 @@ export const gateTools = (g: Gate) => (g.tools ?? (g.preset ? GATE_TOOLS[g.prese
  */
 export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
   const eff = effectiveConfig(cfg, file);
+  const rules = rulesFrom(file.values);
   const presets = new Map(readerAgents(eff).map((a) => [a.name, a]));
   return Object.entries(file.agents)
     .filter(([, e]) => e.enabled !== false)
@@ -160,20 +172,22 @@ export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
       }
       // An empty field on the form means "not set".
       const todoRule = e.todoRule?.trim() || base?.todoRule || "mục cần tôi trả lời, quyết định hoặc làm gì đó.";
-      const ownRole = e.role?.trim();
-      const role = ownRole || (base ? undefined : `Bạn là agent "${e.displayName ?? name}" đọc dữ liệu qua các tool được cấp.`);
+      const role = e.role?.trim() || base?.role || `Bạn là agent "${e.displayName ?? name}" đọc dữ liệu qua các tool được cấp.`;
       return {
         ...(base ?? {}),
         name,
         displayName: e.displayName ?? base?.displayName ?? name,
         description: e.description ?? base?.description ?? "",
         todoRule,
-        // A preset keeps its role text (it carries tool hints from Work); only the to-do rule changes.
-        prompt: base && !ownRole ? base.prompt.replace(/Việc cần làm \(isTodo = true\) khi: [\s\S]*$/, `Việc cần làm (isTodo = true) khi: ${todoRule}`) : readerPrompt(role!, todoRule),
+        role,
+        // A preset's role carries tool hints learned at Work; the shared rules come from the Orchestrator node.
+        prompt: readerPrompt(role, todoRule, rules),
         task: e.task?.trim() || base?.task || "Liệt kê các mục trong khoảng thời gian được giao. ref = định danh của mục trong nguồn.",
         mcpServers,
         readTools,
         model: e.model ?? base?.model,
+        // Enrich through this agent's own ADO gate (its key may not be "ado").
+        enrichWorkItems: base?.enrichWorkItems ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
         missingConfig: [...new Set([...problems, ...(base?.missingConfig ? [base.missingConfig] : [])])].join("; ") || undefined,
       } satisfies AgentSpec;
     });

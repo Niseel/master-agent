@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { only, readerAgents, UNTRUSTED_RULE, type AgentSpec } from "./agents.ts";
+import type { BriefItem } from "./brief.ts";
 import type { HubConfig } from "./config.ts";
 
 // Every field required (nullable instead of optional): strict structured output needs it (model fallback).
@@ -64,27 +65,31 @@ const html = (v: unknown) => (typeof v === "string" ? lines(htmlLines(v)) : []);
  * ponytail: one AC per line/list item; a criterion written over several lines (Given/When/Then) splits.
  */
 export function workItemFrom(data: unknown): WorkItem | null {
+  return workItemsFrom(data)[0] ?? null;
+}
+
+/** Every work item (an object with `fields` holding System.Title) anywhere in a tool result, e.g. a `get_batch` answer. */
+export function workItemsFrom(data: unknown): WorkItem[] {
   const seen = new Set<unknown>();
-  const find = (v: unknown): Record<string, unknown> | null => {
+  const found: Record<string, unknown>[] = [];
+  const walk = (v: unknown) => {
     if (typeof v === "string") {
       try {
-        return find(JSON.parse(v));
-      } catch {
-        return null;
-      }
+        walk(JSON.parse(v));
+      } catch {}
+      return;
     }
-    if (!v || typeof v !== "object" || seen.has(v)) return null;
+    if (!v || typeof v !== "object" || seen.has(v)) return;
     seen.add(v);
     const o = v as Record<string, unknown>;
-    if (o.fields && typeof o.fields === "object" && "System.Title" in o.fields) return o;
-    for (const x of Object.values(o)) {
-      const f = find(x);
-      if (f) return f;
-    }
-    return null;
+    if (o.fields && typeof o.fields === "object" && "System.Title" in o.fields) found.push(o);
+    else for (const x of Object.values(o)) walk(x);
   };
-  const wi = find(data);
-  if (!wi) return null;
+  walk(data);
+  return found.map(toWorkItem);
+}
+
+function toWorkItem(wi: Record<string, unknown>): WorkItem {
   const f = wi.fields as Record<string, unknown>;
   const who = f["System.AssignedTo"];
   const links = wi._links as { html?: { href?: unknown } } | undefined;
@@ -133,3 +138,45 @@ export function witReader(cfg: HubConfig, id: number): AgentSpec {
     output: "workItem",
   };
 }
+
+
+const CLOSED = /^(done|closed|removed|resolved|completed)$/i;
+
+/**
+ * Board items with the work item's own fields (milestone-1 §5 wit-reader): ADO Priority, deadline, link, and state,
+ * sprint, points, hours in the detail. A Done / Closed / Removed work item is dropped, whatever the model said
+ * (Thành, 2026-11-29: done work does not show in check việc).
+ */
+export function enrichFromWorkItems(items: BriefItem[], workItems: WorkItem[]): BriefItem[] {
+  const byId = new Map(workItems.filter((w) => w.id !== null).map((w) => [String(w.id), w]));
+  const closed = (i: BriefItem) => {
+    const w = i.source === "ado" ? byId.get(i.ref.trim()) : undefined;
+    return !!w?.state && CLOSED.test(w.state);
+  };
+  return items.filter((i) => !closed(i)).map((i) => {
+    const w = i.source === "ado" ? byId.get(i.ref.trim()) : undefined;
+    if (!w) return i;
+    const facts = [
+      w.type,
+      w.state && `Trạng thái: ${w.state}`,
+      w.iteration && `Sprint: ${w.iteration}`,
+      w.storyPoints !== null && `Point: ${w.storyPoints}`,
+      w.remainingWork !== null && `Còn lại: ${w.remainingWork}h`,
+      w.assignedTo && `Giao cho: ${w.assignedTo}`,
+    ].filter(Boolean).join(" · ");
+    return {
+      ...i,
+      priority: w.priority ?? i.priority,
+      dueDate: i.dueDate ?? w.dueDate,
+      link: i.link ?? w.url,
+      detail: facts && !i.detail.startsWith(facts) ? `${facts}\n${i.detail}` : i.detail,
+    };
+  });
+}
+
+/** Numeric refs of ADO items: the work items to read for enrichment. */
+export const workItemIds = (items: BriefItem[]) => [...new Set(items.filter((i) => i.source === "ado" && /^\d+$/.test(i.ref.trim())).map((i) => Number(i.ref)))];
+
+export const ENRICH_OK = (n: number) => `Đọc thẳng ${n} work item (Priority, hạn, trạng thái, sprint; không qua model)`;
+export const ENRICH_FAILED = "Không đọc thẳng được work item: giữ kết quả của model";
+

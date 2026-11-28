@@ -3,6 +3,7 @@
  * Every field says what it is, what to fill, where to find it and why it is needed.
  */
 import { useEffect, useState } from "react";
+import { RULE_KEYS } from "@agenthub/core/cards";
 import type { Field, Gate, HubFile } from "@agenthub/core/hub-config";
 import type { ToolInfo } from "@agenthub/core/tool-list";
 import * as api from "./api.ts";
@@ -364,6 +365,76 @@ export function AgentForm({ name, config, problem, onSave }: { name: string; con
       <div className="row actions">
         <button className="primary" onClick={save}>
           Lưu agent
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Orchestrator node: rules every agent shares, for any role (milestone-1 §5). */
+export function RulesForm({ config, onSave }: { config: ConfigView; onSave: (file: HubFile) => void }) {
+  const [values, setValues] = useState(config.file.values);
+  useEffect(() => setValues(config.file.values), [config.file.values]);
+  const set = (k: string, v: string) => setValues({ ...values, [k]: v });
+  return (
+    <div className="detail form">
+      <h3>
+        <span className="tag hub">Hub</span> Quy tắc chung
+      </h3>
+      <p className="muted">
+        Áp dụng cho mọi agent ở lượt check việc sau. Bấm một agent hoặc cổng trên sơ đồ để sửa riêng nó; bấm "＋ Thêm cổng / agent" để thêm mới.
+      </p>
+      <label>
+        Thế nào là quan trọng
+        <textarea rows={3} maxLength={2000} value={values[RULE_KEYS.important] ?? config.defaultRules.important} onChange={(e) => set(RULE_KEYS.important, e.target.value)} />
+        <Help
+          f={{
+            what: "Trục \"quan trọng\" của ô Eisenhower.",
+            fill: "Viết bằng lời: việc gì ảnh hưởng tới công việc, mục tiêu của bạn.",
+            where: "Theo vai trò của bạn (dev, lead, PO, ops…).",
+            why: "Quyết định card nằm ở Làm ngay / Lên lịch hay Làm nhanh / Để sau.",
+          }}
+        />
+      </label>
+      <label>
+        Thế nào là gấp
+        <textarea rows={3} maxLength={2000} value={values[RULE_KEYS.urgent] ?? config.defaultRules.urgent} onChange={(e) => set(RULE_KEYS.urgent, e.target.value)} />
+        <Help
+          f={{
+            what: "Trục \"gấp\" của ô Eisenhower.",
+            fill: "Các dấu hiệu gấp, cách nhau dấu chấm phẩy: bug, bị tag tên, có hạn hôm nay…",
+            where: "Cách bạn tự xếp việc mỗi sáng.",
+            why: "Việc vừa quan trọng vừa gấp lên đầu danh sách.",
+          }}
+        />
+      </label>
+      <label>
+        Người gửi luôn quan trọng (mỗi dòng một tên hoặc địa chỉ)
+        <textarea rows={3} value={values[RULE_KEYS.vip] ?? ""} onChange={(e) => set(RULE_KEYS.vip, e.target.value)} />
+      </label>
+      <label>
+        Người gửi bỏ qua (mỗi dòng một tên hoặc địa chỉ)
+        <textarea rows={3} value={values[RULE_KEYS.muted] ?? ""} onChange={(e) => set(RULE_KEYS.muted, e.target.value)} />
+        <Help
+          f={{
+            what: "Hai danh sách áp dụng bằng code, không phụ thuộc model.",
+            fill: "Tên hiển thị hoặc một phần địa chỉ mail, ví dụ news@ hoặc Jira.",
+            where: "Hoặc bấm Luôn quan trọng / Bỏ qua người gửi ở danh sách mail chưa đọc.",
+            why: "Mục của người bỏ qua không thành việc cần làm nhưng vẫn hiện nếu chưa đọc; người quan trọng luôn được đánh dấu quan trọng.",
+          }}
+        />
+      </label>
+      <div className="row actions">
+        <button className="primary" onClick={() => onSave({ ...config.file, values })}>
+          Lưu quy tắc
+        </button>
+        <button
+          onClick={() => {
+            const { [RULE_KEYS.important]: _i, [RULE_KEYS.urgent]: _u, ...rest } = values;
+            setValues(rest);
+          }}
+        >
+          Về mặc định
         </button>
       </div>
     </div>

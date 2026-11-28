@@ -24,11 +24,11 @@ import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { checkGates } from "@agenthub/core/auth";
 import { parseSignInLine, signInCommand, signOutCommand, type Command, type SignIn } from "@agenthub/core/login";
-import { MIN_SESSION_CREDITS, WINDOW_LABEL, type AgentSpec, type Window } from "@agenthub/core/agents";
+import { DEFAULT_RULES, MIN_SESSION_CREDITS, WINDOW_LABEL, type AgentSpec, type Window } from "@agenthub/core/agents";
 import { agentKinds, buildAgents, defaultHubFile, effectiveConfig, gateConfig, GATE_KINDS, HubFile, importMcpJson, loadHubFile, saveHubFile } from "@agenthub/core/hub-config";
 import { keychain, resolveInputs, type SecretStore } from "@agenthub/core/secrets";
 import { listGateTools } from "@agenthub/core/tool-list";
-import { cardsMarkdown, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
+import { cardsMarkdown, senderRules, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
 import type { HubConfig } from "@agenthub/core/config";
 import type { HubEvent } from "@agenthub/core/events";
 import { renderReport, saveReport, type BriefReport } from "@agenthub/core/report";
@@ -87,6 +87,7 @@ export class Hub {
       file: this.file,
       error: this.configError,
       gateKinds: GATE_KINDS,
+      defaultRules: DEFAULT_RULES,
       agentKinds: agentKinds(eff),
       /** Which password inputs have a value in the keychain (the value itself never leaves the server). */
       secrets: Object.fromEntries(this.file.inputs.filter((i) => i.password).map((i) => [i.id, !!this.secrets.get(i.id)])),
@@ -268,7 +269,7 @@ export class Hub {
       } finally {
         await this.runtime?.stop();
         this.runtime = null;
-        this.report = saveReport(this.cfg, this.events, Date.now() - t0, new Date(), this.stopping);
+        this.report = saveReport(this.cfg, this.events, Date.now() - t0, new Date(), this.stopping, senderRules(this.file.values));
         this.status = this.stopping ? "stopped" : "done";
         this.emit("run", { status: this.status, report: { file: this.report.file, ...this.report.report } });
       }
@@ -310,7 +311,7 @@ export class Hub {
 
   markdown() {
     if (!this.report) throw new HttpError(404, "Chưa có báo cáo: chạy check việc trước");
-    return cardsMarkdown(viewCards(this.report.report.cards, this.cardStates), this.report.report.date);
+    return cardsMarkdown(viewCards(this.report.report.cards, this.cardStates, undefined, senderRules(this.file.values)), this.report.report.date);
   }
 }
 

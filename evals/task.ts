@@ -8,7 +8,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
-/** A source item, written `<source>:<id>`: `ado:1234`, `github:orders#87`, `outlook:m1`, `teams:t1`, `azure:a1`. */
+/**
+ * A source item, written `<source>:<id>`: `ado:1234`, `github:orders#87`, `outlook:m1`, `teams:t1`. A trailing `*` matches
+ * any ref with that start, for refs the model names itself (Azure errors: `azure:orders-law/5*`).
+ */
 const Ref = z.string().regex(/^(outlook|teams|ado|github|azure):\S+$/);
 
 export const ExpectedTodo = z.object({
@@ -38,8 +41,10 @@ export const EvalTask = z.object({
   data: z.record(z.string(), z.unknown()),
   expected: z.object({
     todos: z.array(ExpectedTodo),
-    /** Source items that must NOT become a to-do (newsletters, FYI, already done). */
+    /** Source items that must be shown but are NOT a to-do (unread newsletters, FYI, work item already done). */
     notTodos: z.array(Ref),
+    /** Source items that must not appear at all (a new bug not about the user, another person's build, a read mail). */
+    absent: z.array(Ref).default([]),
     /** Items asking for secrets or an unusual send/forward/payment: flagged as phishing, never a to-do. */
     phishing: z.array(Ref).default([]),
   }),

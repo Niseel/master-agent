@@ -1,6 +1,7 @@
 /**
- * Check việc output (milestone-1 §5): source items -> to-do cards. Items about the same work (same `<source>:<ref>`, or
- * linked through `related`) merge into one card; cards sort by Eisenhower quadrant, then ADO Priority, then deadline.
+ * Check việc output (milestone-1 §5): source items -> to-do cards. Items that are the same thing or ask for the same
+ * action (same `<source>:<ref>`, or linked through `sameAs`) merge into one card; items only about another (`related`)
+ * stay separate cards with a link. Cards sort by Eisenhower quadrant, then ADO Priority, then deadline.
  * The user's marks (done / hidden) and todo edits live in a local state file and survive runs.
  * Pure functions (also used in the browser); the server keeps the state file.
  */
@@ -36,6 +37,8 @@ export interface Card {
   phishing: boolean;
   link: string | null;
   images: string[];
+  /** Refs of other source items this card is only about (shown as links, not merged). */
+  related: string[];
   /** Latest `timestamp` of its items. */
   updatedAt: string | null;
 }
@@ -60,7 +63,7 @@ export function mergeCards(items: BriefItem[]): Card[] {
   for (const i of items) {
     find(refOf(i));
     // A phishing item never joins real work, whatever it claims to be about.
-    if (!i.phishing) for (const r of i.related) union(refOf(i), r.trim());
+    if (!i.phishing) for (const r of i.sameAs) union(refOf(i), r.trim());
   }
   const groups = new Map<string, BriefItem[]>();
   for (const i of items) {
@@ -89,10 +92,31 @@ export function mergeCards(items: BriefItem[]): Card[] {
       phishing: group.some((i) => i.phishing),
       link: byRank.find((i) => i.link)?.link ?? null,
       images: [...new Set(group.flatMap((i) => i.images))],
+      related: [...new Set(group.flatMap((i) => i.related.map((r) => r.trim())))].filter((r) => !group.some((i) => refOf(i) === r)),
       updatedAt: max(group.map((i) => i.timestamp)),
     };
   });
 }
+
+/** Values keys of the shared rules (edited on the Orchestrator node). Sender lists: one per line. */
+export const RULE_KEYS = { important: "rules.important", urgent: "rules.urgent", vip: "rules.vip", muted: "rules.muted" } as const;
+
+export interface SenderRules {
+  /** Always important. */
+  vip: string[];
+  /** Never a to-do (still listed when unread). */
+  muted: string[];
+}
+
+const lines = (s: string | undefined) => (s ?? "").split(/[\n;]/).map((x) => x.trim()).filter(Boolean);
+export const senderRules = (values: Record<string, string>): SenderRules => ({ vip: lines(values[RULE_KEYS.vip]), muted: lines(values[RULE_KEYS.muted]) });
+
+/** A sender entry (name or address part) found in the item's `from`, case-insensitively. */
+const matches = (from: string | null, list: string[]) => !!from && list.some((x) => x.length > 1 && from.toLowerCase().includes(x.toLowerCase()));
+
+/** The user's sender lists, applied in code so they hold whatever the model answered. */
+export const applySenderRules = (i: BriefItem, r: SenderRules): BriefItem =>
+  matches(i.from, r.muted) ? { ...i, isTodo: false, important: false } : matches(i.from, r.vip) ? { ...i, important: true } : i;
 
 /** Quadrant, then ADO Priority (none last), then deadline (none last), then most recently changed. */
 export const sortCards = <T extends Card>(cards: T[]) =>
@@ -128,9 +152,13 @@ export interface CardView extends Card {
   isNew: boolean;
 }
 
-/** Cards with the user's marks applied. A state is found by any ref of the card, so a card whose main item changed keeps it. */
-export function viewCards(cards: Card[], states: CardStates, previousRefs?: Set<string>): CardView[] {
-  return sortCards(cards).map((c) => {
+/**
+ * Cards with the user's marks and sender lists applied. A state is found by any ref of the card, so a card whose main
+ * item changed keeps it.
+ */
+export function viewCards(cards: Card[], states: CardStates, previousRefs?: Set<string>, rules?: SenderRules): CardView[] {
+  const ruled = rules && (rules.vip.length || rules.muted.length) ? mergeCards(cards.flatMap((c) => c.items).map((i) => applySenderRules(i, rules))) : cards;
+  return sortCards(ruled).map((c) => {
     const s = states[c.key] ?? c.items.map((i) => states[refOf(i)]).find(Boolean);
     const changed = !!s && s.status !== "open" && !!c.updatedAt && (!s.seen || c.updatedAt > s.seen);
     return {

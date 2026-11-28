@@ -82,3 +82,15 @@ test("importMcpJson: VS Code mcp.json with comments; secrets become keychain inp
   assert.deepEqual(r.inputs.map((i) => [i.id, i.password]), [["my_notes_notes_token", true], ["jira_authorization", true]]);
   assert.match(r.skipped[0], /^weird:/);
 });
+
+test("shared rules: the Orchestrator's values reach every agent prompt; empty = default", async () => {
+  const { DEFAULT_RULES } = await import("../src/agents.ts");
+  const { RULE_KEYS, rulesFrom } = await import("../src/hub-config.ts");
+  const c = await cfg();
+  const file = { ...defaultHubFile(c), values: { [RULE_KEYS.urgent]: "chỉ khi production lỗi", [RULE_KEYS.important]: " ", [RULE_KEYS.muted]: "Jira" } };
+  assert.equal(rulesFrom(file.values).important, DEFAULT_RULES.important);
+  for (const a of buildAgents(c, file)) {
+    assert.match(a.prompt, /urgent = true khi: chỉ khi production lỗi/, a.name);
+    assert.match(a.prompt, /Người gửi bỏ qua .*: Jira/, a.name);
+  }
+});

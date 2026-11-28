@@ -62,3 +62,41 @@ test("wit-reader: one read tool only; mock e2e reads the work item directly, the
   assert.equal(item.acceptanceCriteria[0], 'Trang đơn hàng có nút "Hoàn tiền một phần" với đơn đã thanh toán');
   assert.ok(events.some((e) => e.type === "message" && e.text === DIRECT_READ_OK));
 });
+
+test("enrichment: board items get the work item's own fields; a Done item is not a to-do; batch answers parse", async () => {
+  const { enrichFromWorkItems, workItemIds, workItemsFrom } = await import("../src/wit.ts");
+  const { item } = await import("./helpers.ts");
+  const batch = {
+    content: [{ type: "text", text: JSON.stringify([
+      { id: 1, fields: { "System.Title": "A", "System.State": "Active", "Microsoft.VSTS.Common.Priority": 1, "System.IterationPath": "P\\S1", "Microsoft.VSTS.Scheduling.DueDate": "2026-12-01" } },
+      { id: 2, fields: { "System.Title": "B", "System.State": "Done" } },
+    ]) }],
+  };
+  const wis = workItemsFrom(batch);
+  assert.deepEqual(wis.map((w) => w.id), [1, 2]);
+  const items = [item({ source: "ado", ref: "1", isTodo: true }), item({ source: "ado", ref: "2", isTodo: true, todos: ["x"] }), item({ source: "ado", ref: "orders!42" }), item({ source: "teams", ref: "1" })];
+  assert.deepEqual(workItemIds(items), [1, 2], "PR refs and other sources are not work items");
+  const out = enrichFromWorkItems(items, wis);
+  assert.equal(out.length, 3, "the Done work item is dropped");
+  const [a, pr, chat] = out;
+  assert.equal(a.priority, 1);
+  assert.equal(a.dueDate, "2026-12-01");
+  assert.match(a.detail, /^Trạng thái: Active · Sprint: P\\S1\nd$/);
+  assert.equal(pr, items[2]);
+  assert.equal(chat, items[3]);
+  assert.equal(enrichFromWorkItems([a], wis)[0].detail, a.detail, "applying twice does not repeat the facts");
+});
+
+test("brief-ok (mock): board-reader reads its work item directly, the card shows sprint and points", async () => {
+  process.env.AGENTHUB_RUNTIME = "mock";
+  process.env.AGENTHUB_SCENARIO = "brief-ok";
+  const { readerAgents } = await import("../src/agents.ts");
+  const cfg = await loadConfig(root);
+  const events: HubEvent[] = [];
+  for await (const e of new MockRuntime(cfg).run({ prompt: "", agents: readerAgents(cfg).filter((a) => a.name === "board-reader"), budget: 30 })) events.push(e);
+  const call = events.find((e) => e.type === "tool.started" && e.tool === "wit_work_item") as Extract<HubEvent, { type: "tool.started" }>;
+  assert.deepEqual(call.args, { action: "get_batch", ids: [1234] });
+  const it = (events.find((e) => e.type === "agent.result") as Extract<HubEvent, { type: "agent.result" }>).items[0];
+  assert.match(it.detail, /^User Story · Trạng thái: Active · Sprint: Orders\\Sprint 42 · Point: 5 · Còn lại: 10h/);
+  assert.equal(it.priority, 2);
+});

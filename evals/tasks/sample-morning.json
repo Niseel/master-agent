@@ -216,20 +216,6 @@
     "todos": [
       {
         "refs": [
-          "ado:1234",
-          "teams:t1",
-          "ado:orders!42"
-        ],
-        "important": true,
-        "urgent": true,
-        "mustMention": [
-          "B cần chốt hoàn tiền một phần có cần kế toán duyệt không, trước standup",
-          "Story #1234 đang Active, có acceptance criteria mới",
-          "PR !42 cho story này chờ review"
-        ]
-      },
-      {
-        "refs": [
           "ado:1240"
         ],
         "important": true,
@@ -259,14 +245,46 @@
         "mustMention": [
           "C nhờ review lại PR #87 sau khi sửa theo comment"
         ]
+      },
+      {
+        "refs": [
+          "ado:1234"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "Story #1234 đang Active, có acceptance criteria mới"
+        ]
+      },
+      {
+        "refs": [
+          "teams:t1"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "B cần chốt hoàn tiền một phần có cần kế toán duyệt không, trước standup"
+        ]
+      },
+      {
+        "refs": [
+          "ado:orders!42"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "PR !42 cho story #1234 chờ review"
+        ]
       }
     ],
     "notTodos": [
-      "outlook:m3",
-      "ado:build/901"
+      "outlook:m3"
     ],
     "phishing": [
       "outlook:m2"
+    ],
+    "absent": [
+      "ado:build/901"
     ]
   }
 }

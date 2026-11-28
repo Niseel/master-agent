@@ -6,7 +6,7 @@ import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
 import type { HubEvent } from "../events.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
-import { DIRECT_READ_OK, WorkItem, workItemFrom } from "../wit.ts";
+import { DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
 
 /** One line of fixtures/scenarios/*.jsonl */
@@ -92,6 +92,24 @@ export class MockRuntime implements AgentRuntime {
         }
         const { items, dropped } = dropEmpty(parsed.data.items);
         if (dropped) yield { type: "message", agent: ev.agent, text: droppedText(dropped) };
+        // Like sdk.ts: the board agent's work items, read directly. The mock reads the ADO fixture the mock MCP serves.
+        const agent = byName.get(ev.agent)!;
+        const ids = agent.enrichWorkItems ? workItemIds(items) : [];
+        if (ids.length) {
+          const server = agent.enrichWorkItems!;
+          const { decision, reason } = decide(agent, `${server}-wit_work_item`);
+          const args = { action: "get_batch", ids };
+          audit(this.cfg.root, { agent: agent.name, tool: `${server}-wit_work_item`, args, decision, reason });
+          if (decision === "allow") {
+            const callId = `enrich-${ev.agent}`;
+            yield { type: "tool.started", agent: agent.name, server, tool: "wit_work_item", callId, args };
+            const found = workItemsFrom(this.adoFixture()).filter((w) => w.id !== null && ids.includes(w.id));
+            yield { type: "tool.completed", callId, ok: true };
+            yield { type: "message", agent: agent.name, text: ENRICH_OK(found.length) };
+            yield { ...ev, items: enrichFromWorkItems(items, found) };
+            continue;
+          }
+        }
         yield { ...ev, items };
         continue;
       }
@@ -99,6 +117,16 @@ export class MockRuntime implements AgentRuntime {
       if (ev.type === "agent.failed") failed.add(ev.agent);
       if (ev.type === "agent.completed" && failed.has(ev.agent)) continue;
       yield ev;
+    }
+  }
+
+  /** fixtures/data/ado.json, or the Task's data in an eval (AGENTHUB_FIXTURE_DIR), like packages/mock-mcp. */
+  private adoFixture(): unknown {
+    const dir = process.env.AGENTHUB_FIXTURE_DIR || path.join(this.cfg.root, "fixtures/data");
+    try {
+      return JSON.parse(readFileSync(path.join(dir, "ado.json"), "utf8"));
+    } catch {
+      return null;
     }
   }
 

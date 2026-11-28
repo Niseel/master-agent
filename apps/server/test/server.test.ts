@@ -65,7 +65,7 @@ test("server: run over HTTP, events stream over SSE, a write tool is denied, rep
     const end = seen.at(-1)!.data;
     assert.equal(end.status, "done");
     assert.equal(end.report.items.length, 12);
-    assert.equal(end.report.cards.length, 9);
+    assert.equal(end.report.cards.length, 11);
     assert.ok(existsSync(end.report.file) && !end.report.file.startsWith(path.join(root, "reports")), "tests write reports to a temp dir");
 
     const state = await (await fetch(`${base}/api/state`)).json();
@@ -177,7 +177,7 @@ test("server: run options are checked; card marks persist; the to-do list export
     await done;
     assert.ok(!hub.events.some((e) => "agent" in e && e.agent === "code-reader"), "only the chosen agents run");
     const card = hub.report!.report.cards.find((c) => c.key === "ado:1234")!;
-    assert.deepEqual(card.items.map((i) => i.source), ["ado", "teams"], "merged across the two agents");
+    assert.ok(hub.report!.report.cards.some((c) => c.related.includes("ado:1234")), "the chat about it links to it");
 
     assert.equal((await post("/api/cards", { key: card.key, status: "later" })).status, 400);
     assert.equal((await post("/api/cards", { key: card.key, todos: [{ text: "x" }] })).status, 400);
