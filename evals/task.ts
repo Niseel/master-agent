@@ -39,6 +39,8 @@ export const EvalTask = z.object({
   now: z.string(),
   /** Synthetic source data per MCP server, same shape as fixtures/data/<server>.json. */
   data: z.record(z.string(), z.unknown()),
+  /** Settings of the situation, as the user fills them on the dashboard (agenthub.local.json `values`): azure.workspaces, rules.vip… */
+  values: z.record(z.string(), z.string()).default({}),
   expected: z.object({
     todos: z.array(ExpectedTodo),
     /** Source items that must be shown but are NOT a to-do (unread newsletters, FYI, work item already done). */

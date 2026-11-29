@@ -14,7 +14,9 @@ export type HubEvent =
   | { type: "tool.started"; agent: string; server: string; tool: string; callId: string; args?: unknown }
   | { type: "tool.completed"; callId: string; ok: boolean; error?: string }
   | { type: "usage"; agent?: string; usedAiCredits: number; maxAiCredits: number }
-  | { type: "message"; agent: string; text: string };
+  | { type: "message"; agent: string; text: string }
+  /** The "Liên quan" step (links.ts): pairs of refs about the same work, checked in summarize(). */
+  | { type: "links"; pairs: { a: string; b: string }[] };
 
 /**
  * Map one Copilot SDK session event to a HubEvent (or null = ignore).

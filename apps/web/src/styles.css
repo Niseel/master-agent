@@ -206,6 +206,9 @@ ul.calls, ul.messages, ul.auth-list { list-style: none; padding: 0; margin: 0; d
 .add-step input { flex: 1; max-width: 520px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: var(--bg); }
 .origin { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; }
 .origin a, .images a { color: var(--accent); font-size: 13px; }
+.read-mark { font-size: 12px; }
+.read-mark.ok { color: var(--ok, #15803d); }
+.read-mark.error { color: var(--fail, #b91c1c); overflow-wrap: anywhere; }
 .origin-text { white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .images { display: flex; gap: 10px; flex-wrap: wrap; }
 .actions { justify-content: flex-start; margin-top: 4px; }

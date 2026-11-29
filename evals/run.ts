@@ -19,7 +19,8 @@ try {
 } catch {}
 
 const { evaluate, LLMTestCase } = await import("deepeval");
-const { mockServer, readerAgents } = await import("../packages/core/src/agents.ts");
+const { mockServer } = await import("../packages/core/src/agents.ts");
+const { buildAgents, defaultHubFile } = await import("../packages/core/src/hub-config.ts");
 const { refOf } = await import("../packages/core/src/brief.ts");
 const { loadConfig } = await import("../packages/core/src/config.ts");
 const { summarize } = await import("../packages/core/src/report.ts");
@@ -47,8 +48,9 @@ const credits: Record<string, number> = {};
 for (const task of tasks) {
   const dir = mkdtempSync(path.join(tmpdir(), `agenthub-eval-${task.id}-`));
   for (const [server, data] of Object.entries(task.data)) writeFileSync(path.join(dir, `${server}.json`), JSON.stringify(data));
-  // Agents whose servers all have data in this Task; every server is the mock, reading this Task's data.
-  const agents = readerAgents(cfg)
+  // The built-in agents with this Task's settings, like the dashboard builds them. Only those whose servers all have
+  // data in this Task; every server is the mock, reading this Task's data.
+  const agents = buildAgents(cfg, { ...defaultHubFile(cfg), values: task.values })
     .filter((a) => Object.keys(a.mcpServers).every((k) => k in task.data))
     .map((a) => ({
       ...a,

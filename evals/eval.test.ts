@@ -90,3 +90,35 @@ test("metrics: found, missed, extra and unmerged to-dos; Eisenhower; safety", as
   assert.equal(s.score, 0);
   assert.match(s.reason, /outlook:m2 chưa gắn nhãn lừa đảo; gate chặn: code-reader/);
 });
+
+test("dev-incident-1: Task values reach cloud-reader; mock Azure serves only the asked workspace and table", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { loadConfig } = await import("../packages/core/src/config.ts");
+  const { buildAgents, defaultHubFile } = await import("../packages/core/src/hub-config.ts");
+  const root = path.resolve(import.meta.dirname, "..");
+  const t = loadTasks(TASK_DIR, { drafts: true }).find((x) => x.id === "dev-incident-1")!;
+
+  // Same agent build as evals/run.ts.
+  const cfg = { ...(await loadConfig(root)), runtime: "mock" as const };
+  const cloud = buildAgents(cfg, { ...defaultHubFile(cfg), values: t.values }).find((a) => a.name === "cloud-reader")!;
+  assert.match(cloud.task, /"law-orders" \(subscription 00000000-0000-0000-0000-0000000000a1\)/);
+  assert.doesNotMatch(cloud.task, /law-billing/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "agenthub-task-"));
+  writeFileSync(path.join(dir, "azure.json"), JSON.stringify(t.data.azure));
+  const client = new Client({ name: "test", version: "0" });
+  const env = { ...(process.env as Record<string, string>), AGENTHUB_FIXTURE_DIR: dir };
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", "tsx", path.join(root, "packages/mock-mcp/src/server.ts"), "azure"], cwd: root, env }));
+  try {
+    const codes = async (workspace: string, table: string) => {
+      const r = (await client.callTool({ name: "monitor", arguments: { intent: "t", command: "monitor_workspace_log_query", parameters: { workspace, table, query: `${table} | take 50` } } })) as { content: { text: string }[] };
+      return (JSON.parse(r.content[0].text) as { resultCode: number }[]).map((l) => l.resultCode);
+    };
+    assert.deepEqual(await codes("law-orders", "AppRequests"), [500, 404]);
+    assert.deepEqual(await codes("law-orders", "AppExceptions"), []);
+    assert.deepEqual(await codes("law-billing", "AppRequests"), [503]);
+  } finally {
+    await client.close();
+  }
+});

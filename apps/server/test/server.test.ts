@@ -244,3 +244,27 @@ test("server: sign-in never runs a real CLI in the mock runtime", async () => {
     server.close();
   }
 });
+
+test("server: opening a mail card marks it read through the mock Work IQ gate (audited); the mark survives a restart", async () => {
+  const { hub, server, post } = await start("brief-ok");
+  try {
+    assert.equal((await post("/api/read", { key: "outlook:m1" })).status, 404, "no report yet");
+    await (await hub.start("check việc")).done;
+    assert.equal((await post("/api/read", { key: 1 })).status, 400);
+    const res = await post("/api/read", { key: "outlook:m1" });
+    assert.equal(res.status, 202);
+    assert.deepEqual(await res.json(), { queued: 1 });
+    await hub.markRead("outlook:m1").done;
+    assert.ok(hub.readMarks["outlook:m1"], JSON.stringify(hub.readErrors));
+    assert.deepEqual(hub.markRead("outlook:m1").queued, 0, "already read: no second call");
+    assert.ok(new Hub(hub.cfg).readMarks["outlook:m1"], "saved to disk");
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const dir = process.env.AGENTHUB_LOG_DIR!;
+    const lines = readdirSync(dir).filter((f) => f.startsWith("audit-")).flatMap((f) => readFileSync(path.join(dir, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l));
+    assert.ok(lines.some((l) => l.agent === "hub" && l.tool === "workiq-do_action" && l.decision === "allow" && l.args.path === "/me/messages/m1"));
+    // A work item card has no mail to mark.
+    assert.equal(hub.markRead("ado:1234").queued, 0);
+  } finally {
+    server.close();
+  }
+});

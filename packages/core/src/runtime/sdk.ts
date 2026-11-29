@@ -17,6 +17,7 @@ import { AgentResult, dropEmpty, droppedText, type BriefItem } from "../brief.ts
 import { DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
+import { LINKER, LinkResult, linkPrompt } from "../links.ts";
 import { audit, decide, denyHint } from "../security.ts";
 import { EventQueue, type AgentRuntime, type RunInput } from "./index.ts";
 
@@ -106,7 +107,15 @@ export class SdkRuntime implements AgentRuntime {
   constructor(private cfg: HubConfig) {}
 
   run(input: RunInput): AsyncIterable<HubEvent> {
-    const q = new EventQueue<HubEvent>();
+    // What the "Liên quan" step needs once the agents are done.
+    const results: Record<string, BriefItem[]> = {};
+    const used: Record<string, number> = {};
+    const failed = new Set<string>();
+    const q = new EventQueue<HubEvent>((ev) => {
+      if (ev.type === "agent.result") results[ev.agent] = ev.items;
+      else if (ev.type === "agent.failed") failed.add(ev.agent);
+      else if (ev.type === "usage" && ev.agent) used[ev.agent] = ev.usedAiCredits;
+    });
     void (async () => {
       try {
         this.client ??= newClient();
@@ -115,6 +124,8 @@ export class SdkRuntime implements AgentRuntime {
         // The runtime rejects execution.limits.maxAiCredits below MIN_SESSION_CREDITS.
         const perAgent = Math.max(MIN_SESSION_CREDITS, input.budget / live);
         await Promise.allSettled(input.agents.map((a) => this.runAgent(a, input, perAgent, q)));
+        const ok = Object.fromEntries(Object.entries(results).filter(([a]) => !failed.has(a)));
+        await this.link(ok, input.budget - Object.values(used).reduce((a, b) => a + b, 0), q);
       } catch (e) {
         q.push({ type: "agent.failed", agent: "orchestrator", error: errMsg(e) });
       } finally {
@@ -168,6 +179,49 @@ export class SdkRuntime implements AgentRuntime {
       q.push({ type: "agent.completed", agent: a.name, durationMs: Date.now() - t0 });
     } catch (e) {
       q.push({ type: "agent.failed", agent: a.name, error: errMsg(e) });
+    } finally {
+      if (session) {
+        this.sessions.delete(session);
+        await session.disconnect().catch(() => {});
+      }
+    }
+  }
+
+  /**
+   * The "Liên quan" step (links.ts): one model turn with no tool at all, inside what the agents left of the run's
+   * budget. Never fails the run: a problem is only a message on the Orchestrator node.
+   */
+  private async link(itemsBy: Record<string, BriefItem[]>, left: number, q: EventQueue<HubEvent>) {
+    const prompt = linkPrompt(itemsBy);
+    if (!prompt || !this.client) return; // under two agents with items, or the run was stopped
+    if (left < MIN_SESSION_CREDITS) {
+      return q.push({ type: "message", agent: LINKER, text: `Bỏ qua bước nối Liên quan: còn ${left.toFixed(1)} credit, cần ${MIN_SESSION_CREDITS}` });
+    }
+    let session: CopilotSession | undefined;
+    try {
+      session = await this.client.createSession({
+        clientName: "agent-hub",
+        model: this.cfg.model ?? undefined,
+        ...byokOptions(this.cfg),
+        tools: { availableTools: [] },
+        agents: { includedBuiltinAgents: [] },
+        instructions: { skipCustomInstructions: true },
+        execution: { limits: { maxAiCredits: MIN_SESSION_CREDITS } },
+        hooks: { handlers: { onPreToolUse: () => ({ permissionDecision: "deny", permissionDecisionReason: "Bước nối Liên quan không dùng tool" }) } },
+        permissions: { onRequest: () => ({ kind: "reject", feedback: "Bước nối Liên quan không dùng tool" }) },
+      });
+      this.sessions.add(session);
+      const s = session;
+      s.on((ev) => {
+        const h = mapSdkEvent(LINKER, ev);
+        if (h?.type === "usage") q.push({ ...h, maxAiCredits: h.maxAiCredits || MIN_SESSION_CREDITS });
+        if (ev.type === "session_limits_exhausted.requested") void s.abort();
+      });
+      const r = await s.sendAndWait({ prompt }, LinkResult, this.cfg.timeoutMs);
+      q.push({ type: "links", pairs: r.links });
+      q.push({ type: "message", agent: LINKER, text: `Bước nối Liên quan: model đề xuất ${r.links.length} cặp` });
+    } catch (e) {
+      q.push({ type: "message", agent: LINKER, text: `Bước nối Liên quan lỗi: ${errMsg(e)}` });
     } finally {
       if (session) {
         this.sessions.delete(session);

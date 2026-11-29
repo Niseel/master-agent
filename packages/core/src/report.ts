@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { refOf, type BriefItem } from "./brief.ts";
-import { mergeCards, QUADRANT_LABEL, SOURCE_LABEL, viewCards, type Card, type CardView, type Quadrant, type SenderRules } from "./cards.ts";
+import { carryOver, mergeCards, QUADRANT_LABEL, SOURCE_LABEL, viewCards, type Card, type CardStates, type CardView, type Quadrant, type SenderRules } from "./cards.ts";
 import type { HubConfig } from "./config.ts";
 import type { HubEvent } from "./events.ts";
 import { DENIED_PREFIX, findHint, hint } from "./hints.ts";
+import { applyLinks } from "./links.ts";
 
 export { hint, isBlocking } from "./hints.ts";
 
@@ -28,13 +29,13 @@ export interface BriefReport {
   newKeys?: string[];
 }
 
-/** Latest brief-<date><suffix>.json in `dir` dated before `date`, or null. */
-export function previousBrief(dir: string, suffix: string, date: string): { date: string; refs: Set<string> } | null {
+/** Latest brief-<date><suffix>.json in `dir` dated before `date` (or on it, with `sameDay`), or null. */
+export function previousBrief(dir: string, suffix: string, date: string, sameDay = false): { date: string; refs: Set<string>; items: BriefItem[] } | null {
   if (!existsSync(dir)) return null;
   const re = new RegExp(`^brief-(\\d{4}-\\d{2}-\\d{2})${suffix.replace(/[^\w-]/g, "")}\\.json$`);
   const dates = readdirSync(dir)
     .map((f) => f.match(re)?.[1])
-    .filter((d): d is string => !!d && d < date)
+    .filter((d): d is string => !!d && (sameDay ? d <= date : d < date))
     .sort();
   const last = dates.at(-1);
   if (!last) return null;
@@ -42,7 +43,8 @@ export function previousBrief(dir: string, suffix: string, date: string): { date
     const data = JSON.parse(readFileSync(path.join(dir, `brief-${last}${suffix}.json`), "utf8"));
     const items: Partial<BriefItem>[] = Array.isArray(data.items) ? data.items : [];
     // Briefs before 2026-11-28 have no `ref`: they match nothing, so the first day after the change marks all as new.
-    return { date: last, refs: new Set(items.filter((i) => i.source && i.ref).map((i) => refOf(i as BriefItem))) };
+    const valid = items.filter((i) => i.source && i.ref) as BriefItem[];
+    return { date: last, refs: new Set(valid.map(refOf)), items: valid };
   } catch {
     return null;
   }
@@ -60,6 +62,7 @@ export function summarize(events: HubEvent[]): Pick<BriefReport, "items" | "card
   const blocked: string[] = [];
   const unknown: [agent: string, text: string][] = [];
   const usedBy: Record<string, number> = {};
+  const pairs: { a: string; b: string }[] = [];
   let usedTotal = 0;
   for (const ev of events) {
     if (ev.type === "tool.started") callAgent.set(ev.callId, ev.agent);
@@ -74,13 +77,15 @@ export function summarize(events: HubEvent[]): Pick<BriefReport, "items" | "card
     } else if (ev.type === "agent.result") (itemsBy[ev.agent] ??= []).push(...ev.items);
     else if (ev.type === "agent.failed") failures[ev.agent] = ev.error;
     else if (ev.type === "message" && ev.text.startsWith("Bị chặn")) blocked.push(`${ev.agent}: ${ev.text}`);
+    else if (ev.type === "links") pairs.push(...ev.pairs);
     else if (ev.type === "usage") {
       if (ev.agent) usedBy[ev.agent] = ev.usedAiCredits;
       else usedTotal = ev.usedAiCredits;
     }
   }
   for (const [agent, text] of unknown) if (!failures[agent]) warnings.push(text);
-  const items = Object.entries(itemsBy).flatMap(([agent, items]) => (failures[agent] ? [] : items));
+  const ok = Object.fromEntries(Object.entries(itemsBy).filter(([agent]) => !failures[agent]));
+  const items = Object.values(applyLinks(ok, pairs)).flat();
   const usedAiCredits = Math.max(usedTotal, Object.values(usedBy).reduce((a, b) => a + b, 0));
   return { items, cards: mergeCards(items), failures, warnings: [...new Set(warnings)], blocked, usedAiCredits };
 }
@@ -149,12 +154,23 @@ ${r.blocked?.length ? `<h2>Đã chặn</h2><ul>${r.blocked.map((b) => `<li class
 /**
  * Build the report from a run's events and write <AGENTHUB_REPORT_DIR or root/reports>/brief-YYYY-MM-DD.html.
  * mock/byok runs get a suffix (brief-YYYY-MM-DD-mock.html), so trying the mock at Work never overwrites the real report.
+ * `carry`: mail / Teams marked read by Agent Hub stay from the last brief until their card is done or hidden.
  */
-export function saveReport(cfg: Pick<HubConfig, "root" | "runtime" | "maxAiCredits">, events: HubEvent[], durationMs: number, now = new Date(), stopped = false, rules?: SenderRules) {
+export function saveReport(
+  cfg: Pick<HubConfig, "root" | "runtime" | "maxAiCredits">,
+  events: HubEvent[],
+  durationMs: number,
+  now = new Date(),
+  stopped = false,
+  rules?: SenderRules,
+  carry?: { marked: Set<string>; states: CardStates },
+) {
   const date = now.toISOString().slice(0, 10);
   const dir = process.env.AGENTHUB_REPORT_DIR || path.join(cfg.root, "reports");
   const suffix = cfg.runtime === "copilot" ? "" : `-${cfg.runtime}`;
   const report: BriefReport = { date, runtime: cfg.runtime, ...summarize(events), maxAiCredits: cfg.maxAiCredits, durationMs };
+  const kept = carry?.marked.size ? carryOver(previousBrief(dir, suffix, date, true)?.items ?? [], report.items, carry.marked, carry.states) : [];
+  if (kept.length) Object.assign(report, { items: [...report.items, ...kept], cards: mergeCards([...report.items, ...kept]) });
   // "Có gì mới": compare with the last earlier day's brief (same runtime). No earlier brief = nothing marked.
   const prev = previousBrief(dir, suffix, date);
   if (prev) {

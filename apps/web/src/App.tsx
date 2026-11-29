@@ -60,6 +60,7 @@ export function App() {
           setSnap((s) => s && { ...s, status: r.status, prompt: r.prompt ?? s.prompt, report: r.report ?? (fresh ? null : s.report), events: fresh ? [] : s.events });
         },
         cards: (cardStates) => setSnap((s) => s && { ...s, cardStates }),
+        reads: (reads) => setSnap((s) => s && { ...s, reads }),
         login: (e) =>
           setLogins((all) => {
             const cur = all[e.key] ?? { lines: [] };
@@ -309,6 +310,7 @@ export function App() {
           snap={snap}
           running={running}
           onMark={(key, change) => act(() => api.markCard(key, change))}
+          onRead={(key) => act(() => api.readCard(key))}
           onExport={exportMd}
           onSender={(list, sender) => {
             const key = list === "vip" ? RULE_KEYS.vip : RULE_KEYS.muted;
@@ -359,6 +361,16 @@ function Detail({ snap, view, selection }: { snap: Snapshot; view: View; selecti
           <dd>{snap.events.length}</dd>
         </dl>
         {view.orchestratorError && <p className="call-error">{view.orchestratorError}</p>}
+        {view.orchestratorMessages.length > 0 && (
+          <>
+            <h4>Thông báo</h4>
+            <ul className="messages">
+              {view.orchestratorMessages.map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+          </>
+        )}
         <p className="muted">Bấm vào một agent hoặc MCP server để xem từng lần gọi tool.</p>
       </div>
     );

@@ -31,6 +31,10 @@ export interface ReportSummary {
   /** Keys of cards with no item in the previous day's brief. */
   newKeys?: string[];
 }
+export interface Reads {
+  marked: Record<string, string>;
+  errors: Record<string, string>;
+}
 export interface Snapshot {
   runtime: string;
   maxAiCredits: number;
@@ -41,6 +45,8 @@ export interface Snapshot {
   report: ReportSummary | null;
   /** The user's marks on cards (done / hidden, edited todos). */
   cardStates: CardStates;
+  /** Mail / Teams marked read in the source when the user opened their card: ref -> when; failures: ref -> error. */
+  reads: Reads;
   minSessionCredits: number;
   windows: Record<string, string>;
   config: ConfigView;
@@ -154,11 +160,14 @@ export interface View {
   /** In-flight calls and last error per agent->server edge, key `${agent}>${server}`. */
   edges: Record<string, { active: number; error: boolean }>;
   orchestratorError?: string;
+  /** The Orchestrator's own "Liên quan" step (links.ts). */
+  orchestratorMessages: string[];
+  orchestratorCredits: number;
   usedAiCredits: number;
 }
 
 export function derive(agents: AgentInfo[], events: Timed[]): View {
-  const view: View = { agents: {}, servers: {}, edges: {}, usedAiCredits: 0 };
+  const view: View = { agents: {}, servers: {}, edges: {}, orchestratorMessages: [], orchestratorCredits: 0, usedAiCredits: 0 };
   const blockingBy: Record<string, string> = {};
   const warnedBy = new Set<string>();
   for (const a of agents) {
@@ -230,9 +239,11 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
         break;
       case "usage":
         if (agent) agent.credits = ev.usedAiCredits;
+        else if (ev.agent === "orchestrator") view.orchestratorCredits = ev.usedAiCredits;
         else if (!ev.agent) usedTotal = ev.usedAiCredits;
         break;
       case "message":
+        if (ev.agent === "orchestrator") view.orchestratorMessages.push(ev.text);
         agent?.messages.push(ev.text);
         break;
     }
@@ -249,7 +260,7 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
       else if (srv.calls) srv.status = "done";
     }
   }
-  view.usedAiCredits = Math.max(usedTotal, agents.reduce((n, a) => n + (view.agents[a.name].credits ?? 0), 0));
+  view.usedAiCredits = Math.max(usedTotal, agents.reduce((n, a) => n + (view.agents[a.name].credits ?? 0), view.orchestratorCredits));
   return view;
 }
 

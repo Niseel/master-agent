@@ -8,6 +8,7 @@
  *   GET  /api/export.md           the to-do list as Markdown
  *   POST /api/run      {prompt, window?, agents?, budget?}  start a brief run (409 while one is running)
  *   POST /api/cards    {key, status?, todos?}  the user's marks on a card (done / hidden / open, edited todo list)
+ *   POST /api/read     {key}      the user opened a card: mark its mail / Teams read in the source (background; SSE `reads`)
  *   PUT  /api/config   {file}     gates and agents (agenthub.local.json, milestone-1 §4); 409 while running
  *   POST /api/import   {text}     servers from a VS Code mcp.json into the catalog
  *   POST /api/tools    {key}      read tools a gate offers (0 credit), for the user to tick
@@ -28,6 +29,8 @@ import { DEFAULT_RULES, MIN_SESSION_CREDITS, WINDOW_LABEL, type AgentSpec, type 
 import { agentKinds, buildAgents, defaultHubFile, effectiveConfig, gateConfig, GATE_KINDS, HubFile, importMcpJson, loadHubFile, saveHubFile } from "@agenthub/core/hub-config";
 import { keychain, resolveInputs, type SecretStore } from "@agenthub/core/secrets";
 import { listGateTools } from "@agenthub/core/tool-list";
+import { markRead } from "@agenthub/core/gate-client";
+import { refOf } from "@agenthub/core/brief";
 import { cardsMarkdown, senderRules, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
 import type { HubConfig } from "@agenthub/core/config";
 import type { HubEvent } from "@agenthub/core/events";
@@ -35,7 +38,7 @@ import { renderReport, saveReport, type BriefReport } from "@agenthub/core/repor
 import { createRuntime, type AgentRuntime } from "@agenthub/core/runtime/index";
 
 export type RunStatus = "idle" | "running" | "done" | "stopped";
-type Send = (event: "state" | "hub" | "run" | "cards" | "login", data: unknown) => void;
+type Send = (event: "state" | "hub" | "run" | "cards" | "login" | "reads", data: unknown) => void;
 
 export interface RunOptions {
   window?: Window;
@@ -65,6 +68,13 @@ export class Hub {
   /** The user's marks on cards, kept in <reports>/cards-state.json (local, never committed). */
   cardStates: CardStates;
   private statesPath: string;
+  /** Mail / Teams refs Agent Hub marked read in their source (ref -> when), in <reports>/read-marks.json. */
+  readMarks: Record<string, string>;
+  /** Last failure per ref, until a retry works (memory only). */
+  readErrors: Record<string, string> = {};
+  private readsPath: string;
+  private reading: Promise<void> = Promise.resolve();
+  private pendingReads = new Set<string>();
 
   constructor(
     readonly cfg: HubConfig,
@@ -78,7 +88,9 @@ export class Hub {
     }
     this.agents = buildAgents(cfg, this.file);
     this.statesPath = statesFile(cfg.root);
-    this.cardStates = loadStates(this.statesPath);
+    this.cardStates = loadJson<CardStates>(this.statesPath);
+    this.readsPath = path.join(path.dirname(this.statesPath), "read-marks.json");
+    this.readMarks = loadJson<Record<string, string>>(this.readsPath);
   }
 
   private configView() {
@@ -214,6 +226,7 @@ export class Hub {
       minSessionCredits: MIN_SESSION_CREDITS,
       windows: WINDOW_LABEL,
       cardStates: this.cardStates,
+      reads: this.reads(),
       config: this.configView(),
       status: this.status,
       prompt: this.prompt,
@@ -269,7 +282,10 @@ export class Hub {
       } finally {
         await this.runtime?.stop();
         this.runtime = null;
-        this.report = saveReport(this.cfg, this.events, Date.now() - t0, new Date(), this.stopping, senderRules(this.file.values));
+        this.report = saveReport(this.cfg, this.events, Date.now() - t0, new Date(), this.stopping, senderRules(this.file.values), {
+          marked: new Set(Object.keys(this.readMarks)),
+          states: this.cardStates,
+        });
         this.status = this.stopping ? "stopped" : "done";
         this.emit("run", { status: this.status, report: { file: this.report.file, ...this.report.report } });
       }
@@ -305,8 +321,46 @@ export class Hub {
         ...(steps ? { todos: steps } : prev?.todos ? { todos: prev.todos } : {}),
       },
     };
-    saveStates(this.statesPath, this.cardStates);
+    saveJson(this.statesPath, this.cardStates);
     this.emit("cards", this.cardStates);
+  }
+
+  private reads = () => ({ marked: this.readMarks, errors: this.readErrors });
+
+  /**
+   * The signed-in user opened a card: mark its mail / Teams items read in the source, in the background
+   * (gate-client.ts, the only write Agent Hub makes, never through a model). `done` ends with it (tests await it).
+   */
+  markRead(key: unknown) {
+    if (typeof key !== "string" || !key || key.length > 300) throw new HttpError(400, "key không hợp lệ");
+    const card = this.report?.report.cards.find((c) => c.key === key);
+    if (!card) throw new HttpError(404, "Không có card này trong báo cáo hiện tại");
+    const items = card.items.filter((i) => (i.source === "outlook" || i.source === "teams") && !this.readMarks[refOf(i)] && !this.pendingReads.has(refOf(i)));
+    if (!items.length) return { queued: 0, done: this.reading };
+    const entry = Object.entries(this.file.servers).find(([, g]) => g.preset === "workiq");
+    if (!entry) throw new HttpError(400, "Chưa có cổng Outlook + Teams (Work IQ)");
+    const [gateKey, g] = entry;
+    const eff = effectiveConfig(this.cfg, this.file);
+    const { server, problem } = gateConfig(eff, gateKey, g);
+    if (!server) throw new HttpError(400, problem ?? "Cổng chưa đủ thông tin");
+    const { value } = resolveInputs(server, this.file, this.secrets);
+    for (const i of items) this.pendingReads.add(refOf(i));
+    this.reading = this.reading.then(async () => {
+      const results = await markRead(eff, gateKey, value, items, g.preset).catch((e: unknown) =>
+        items.map((i) => ({ ref: refOf(i), ok: false, error: e instanceof Error ? e.message : String(e) })),
+      );
+      const at = new Date().toISOString();
+      for (const r of results) {
+        this.pendingReads.delete(r.ref);
+        if (r.ok) {
+          this.readMarks[r.ref] = at;
+          delete this.readErrors[r.ref];
+        } else this.readErrors[r.ref] = r.error ?? "Lỗi";
+      }
+      saveJson(this.readsPath, this.readMarks);
+      this.emit("reads", this.reads());
+    });
+    return { queued: items.length, done: this.reading };
   }
 
   markdown() {
@@ -337,18 +391,19 @@ function runOptions(body: Record<string, unknown>): RunOptions {
 }
 const statesFile = (root: string) => path.join(process.env.AGENTHUB_REPORT_DIR || path.join(root, "reports"), "cards-state.json");
 
-function loadStates(file: string): CardStates {
-  if (!existsSync(file)) return {};
+/** A local JSON map (card states, read marks); missing or broken = empty. */
+function loadJson<T extends object>(file: string): T {
+  if (!existsSync(file)) return {} as T;
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    return {};
+    return {} as T;
   }
 }
 
-function saveStates(file: string, states: CardStates) {
+function saveJson(file: string, data: object) {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(states, null, 2));
+  writeFileSync(file, JSON.stringify(data, null, 2));
 }
 
 class HttpError extends Error {
@@ -452,6 +507,10 @@ export function createHubServer(hub: Hub, webDir = path.join(hub.cfg.root, "apps
         const { key, status, todos } = await readJson(req);
         hub.markCard(key, status, todos);
         return json(res, 200, { ok: true });
+      }
+      if (route === "POST /api/read") {
+        const { key } = await readJson(req);
+        return json(res, 202, { queued: hub.markRead(key).queued });
       }
       if (route === "PUT /api/config") {
         const { file } = await readJson(req);

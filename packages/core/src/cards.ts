@@ -70,7 +70,7 @@ export function mergeCards(items: BriefItem[]): Card[] {
     const root = i.phishing ? `phishing|${refOf(i)}` : find(refOf(i));
     groups.set(root, [...(groups.get(root) ?? []), i]);
   }
-  return [...groups.values()].map((group) => {
+  const cards = [...groups.values()].map((group): Card => {
     const byRank = [...group].sort((a, b) => MAIN_RANK[a.source] - MAIN_RANK[b.source] || Number(b.isTodo) - Number(a.isTodo));
     const main = byRank[0];
     const important = group.some((i) => i.important);
@@ -96,6 +96,16 @@ export function mergeCards(items: BriefItem[]): Card[] {
       updatedAt: max(group.map((i) => i.timestamp)),
     };
   });
+  // "Liên quan" shows on both cards: B lists A when A lists an item of B. A phishing card never shows on real work.
+  const holder = new Map(cards.flatMap((c) => c.items.map((i) => [refOf(i), c] as const)));
+  for (const c of cards) {
+    if (c.phishing) continue;
+    for (const r of c.related) {
+      const d = holder.get(r);
+      if (d && d !== c && !d.phishing && !d.related.some((x) => holder.get(x) === c)) d.related.push(c.key);
+    }
+  }
+  return cards;
 }
 
 /** Values keys of the shared rules (edited on the Orchestrator node). Sender lists: one per line. */
@@ -167,6 +177,19 @@ export function viewCards(cards: Card[], states: CardStates, previousRefs?: Set<
       steps: s?.todos ?? c.todos.map((text) => ({ text, done: false, struck: false })),
       isNew: !!previousRefs && !c.items.some((i) => previousRefs.has(refOf(i))),
     };
+  });
+}
+
+/**
+ * Items to keep from the last brief: mail / Teams that Agent Hub marked read in the source (the next run no longer sees
+ * them as unread), until the user marks their card done or hidden (Thành, 2026-11-29).
+ */
+export function carryOver(prev: BriefItem[], now: BriefItem[], marked: Set<string>, states: CardStates): BriefItem[] {
+  const have = new Set(now.map(refOf));
+  return mergeCards(prev).flatMap((c) => {
+    const s = states[c.key] ?? c.items.map((i) => states[refOf(i)]).find(Boolean);
+    if (s && s.status !== "open") return [];
+    return c.items.filter((i) => marked.has(refOf(i)) && !have.has(refOf(i)));
   });
 }
 

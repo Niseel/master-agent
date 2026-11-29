@@ -85,6 +85,12 @@ test("brief-ok (mock): 12 items become 11 cards; a chat asking the same review m
   assert.equal(cards.length, 11);
   assert.deepEqual(cards.find((c) => c.key === "ado:1234")?.items.map((i) => `${i.source}:${i.ref}`), ["ado:1234"]);
   assert.deepEqual(cards.find((c) => c.key === "teams:t1")?.related, ["ado:1234"], "the PO question links to the story");
+  assert.deepEqual(cards.find((c) => c.key === "ado:1234")?.related, ["teams:t1", "ado:orders!42"], "and the story shows both, the other way");
+  // The Liên quan step: one real pair across agents; phishing, same-agent and unknown pairs are dropped.
+  assert.deepEqual(cards.find((c) => c.key === "outlook:m1")?.related, ["azure:orders-law/orders-api-5xx"]);
+  assert.deepEqual(cards.find((c) => c.key === "azure:orders-law/orders-api-5xx")?.related, ["outlook:m1"]);
+  assert.deepEqual(cards.find((c) => c.key === "github:orders/run/1")?.related, []);
+  assert.deepEqual(cards.find((c) => c.key === "outlook:m2")?.related, [], "never on a phishing mail");
   assert.deepEqual(cards.find((c) => c.key === "github:orders#87")?.items.map((i) => i.source), ["github", "teams"]);
   const md = cardsMarkdown(viewCards(cards, {}), "2026-11-23");
   assert.match(md, /^# Việc cần làm — 2026-11-23/);
@@ -110,4 +116,34 @@ test("sender lists: muted never a to-do, vip always important, applied in code a
   assert.equal(v["teams:t1"].quadrant, 2);
   assert.equal(v["outlook:m2"].isTodo, true, "no sender: unchanged");
   assert.ok(!rules.vip.includes("") && senderRules({}).vip.length === 0);
+});
+
+test("Liên quan step: prompt only with two agents, phishing left out; pairs checked in code", async () => {
+  const { applyLinks, linkPrompt } = await import("../src/links.ts");
+  const bug = item({ source: "ado", ref: "2130", title: "Thanh toán lỗi 500" });
+  const log = item({ source: "azure", ref: "law-orders/500-post-payments", title: "POST /api/payments 500" });
+  const fake = item({ source: "outlook", ref: "m3", title: "Xác minh tài khoản", phishing: true });
+  assert.equal(linkPrompt({ "board-reader": [bug] }), null, "one agent: nothing to link");
+  assert.equal(linkPrompt({ "board-reader": [bug], "comms-reader": [fake] }), null, "phishing is not linked");
+  const prompt = linkPrompt({ "board-reader": [bug], "cloud-reader": [log], "comms-reader": [fake] })!;
+  assert.match(prompt, /ado:2130 \| Thanh toán lỗi 500/);
+  assert.match(prompt, /không tin cậy/);
+  assert.ok(!prompt.includes("outlook:m3"));
+  const out = applyLinks({ "board-reader": [bug], "cloud-reader": [log], "comms-reader": [fake] }, [
+    { a: " ado:2130 ", b: "azure:law-orders/500-post-payments" },
+    { a: "ado:2130", b: "outlook:m3" },
+    { a: "ado:2130", b: "ado:9999" },
+  ]);
+  assert.deepEqual(out["board-reader"][0].related, ["azure:law-orders/500-post-payments"]);
+  assert.deepEqual(out["cloud-reader"][0].related, ["ado:2130"]);
+  assert.deepEqual(out["comms-reader"][0].related, []);
+});
+
+test("carryOver: mail marked read stays until its card is done or hidden", async () => {
+  const { carryOver } = await import("../src/cards.ts");
+  const prev = [item({ source: "outlook", ref: "m1" }), item({ source: "teams", ref: "t1" }), item({ source: "outlook", ref: "m2" }), item({ source: "ado", ref: "5" })];
+  const marked = new Set(["outlook:m1", "teams:t1", "outlook:m2"]);
+  const now = [item({ source: "teams", ref: "t1" })];
+  const states: CardStates = { "outlook:m2": { status: "done", at: "x", seen: null } };
+  assert.deepEqual(carryOver(prev, now, marked, states).map((i) => `${i.source}:${i.ref}`), ["outlook:m1"], "t1 is in the new run, m2 is done, ado:5 was not marked");
 });

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
 import type { HubEvent } from "../events.ts";
+import { LINKER } from "../links.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
 import { DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
@@ -45,7 +46,8 @@ export class MockRuntime implements AgentRuntime {
       if (this.stopped) return;
       if (delayMs) await sleep(delayMs);
 
-      if ("agent" in ev && ev.agent && !active(ev.agent)) continue;
+      // The Orchestrator's own events ("Liên quan" step) are not an agent's.
+      if ("agent" in ev && ev.agent && ev.agent !== LINKER && !active(ev.agent)) continue;
 
       if (ev.type === "tool.started") {
         const agent = byName.get(ev.agent)!;

@@ -110,7 +110,18 @@ Gộp tất cả vào một agent thì ít phiên hơn, nhưng mỗi lượt man
   - **todo list**: model gợi ý; người dùng thêm, sửa, sắp xếp lại, gạch bỏ, tick xong; lưu local.
 
 **Danh sách:**
-- Gộp trùng giữa các nguồn: cùng WIT / PR / link thì thành 1 việc, kèm các nguồn liên quan.
+- Chỉ gộp khi cùng một hành động hoặc cùng work item / PR (`sameAs`). Mục chỉ nói về việc khác là card riêng, có dòng
+  "Liên quan" ở **cả hai card** (`related`). Bug ADO và log Azure về cùng sự cố luôn là 2 card riêng.
+- **Bước nối "Liên quan" giữa các agent** (Thành chọn 2026-11-29): mỗi agent chỉ thấy nguồn của mình, nên sau khi các agent
+  xong, Orchestrator chạy 1 lượt model không có tool, chỉ đọc ref + tiêu đề + tóm tắt, trả các cặp cùng việc. Code chỉ giữ
+  cặp của 2 mục có thật thuộc 2 agent khác nhau, không bao giờ nối mail lừa đảo. Bước này chạy trong phần credit còn lại
+  của lượt (cần ≥ 30 còn lại, không thì bỏ qua và báo trên node Orchestrator). `packages/core/src/links.ts`.
+- **Đã đọc** (Thành chọn 2026-11-29): người dùng đăng nhập mở chi tiết card mail / Teams (hoặc bấm Đã xem) thì Agent Hub
+  đánh dấu mục đó đã đọc trong Outlook / Teams. Đây là **lệnh ghi duy nhất** của Agent Hub: code gọi thẳng Work IQ
+  `do_action`, không qua model; gate riêng (`decideHubWrite`) chỉ cho đúng lệnh "PATCH isRead=true" trên một mail / tin
+  nhắn, id không được chứa `/`; mỗi lần gọi ghi audit (agent `hub`). Agent đọc vẫn không bao giờ có `do_action`.
+- Mục đã đánh dấu đã đọc không còn "chưa đọc" ở lượt sau, nên **card được giữ lại** (lấy từ brief gần nhất, 0 credit) tới
+  khi người dùng bấm Đã xong hoặc Ẩn.
 - Xếp theo Eisenhower, rồi priority, rồi hạn.
 - Đánh dấu đã xong hoặc ẩn. Nếu nguồn có thay đổi sau đó, việc hiện lại với nhãn "Cập nhật mới".
 - Xuất ra Markdown / HTML. Không gửi tự động.
@@ -236,7 +247,17 @@ Judge chọn bằng `AGENTHUB_JUDGE` (`evals/judge.ts`): `copilot[:model]` (mặ
    (`sameAs`), mục chỉ nói về việc khác là card riêng có link "Liên quan" (`related`); có hạn hoàn thành là gấp; bị tag là
    quan trọng; việc tồn từ sprint trước là việc gấp; work item Done không hiện; mail người gửi (kể cả CC) là việc;
    đáp án có thêm "không được hiện" (`absent`) và ref dạng tiền tố (`azure:orders-law/5*`). Khung xong ở Home 2026-11-28: `pnpm eval [--drafts] [--task <id>]`, 3 metric tính bằng code + G-Eval do judge
-   chấm, kết quả ở `evals/results/`. Có 1 Task mẫu (nháp, không tính). Chưa có Task đã verify: chờ Thành kể tình huống.
+   chấm, kết quả ở `evals/results/`. Có 1 Task mẫu (nháp, không tính).
+   Task `dev-incident-1` **đã verify** (Thành duyệt từng mục 2026-11-29; sáng on-call có lỗi thanh toán 500 trên production;
+   14 mục nguồn: 8 việc, 3 chỉ hiện, 3 không được hiện, 1 lừa đảo). Quy tắc rút ra: bug ADO và log Azure về cùng sự cố luôn
+   là 2 card riêng, nối bằng "Liên quan"; thao tác hạ tầng thất bại là việc riêng; lỗi 4xx lặp lại ở mức bình thường là việc
+   không quan trọng, không gấp; workspace không được chỉ định thì không hiện. Task có thêm `values` (như trên dashboard:
+   `azure.workspaces`, `rules.*`), runner dựng agent bằng `buildAgents` như server; mock Azure lọc log theo workspace và bảng.
+   "Liên quan" giữa card của hai agent khác nhau: xem mục 6 dưới đây.
+6. **Liên quan giữa agent + đã đọc** — xong ở Home 2026-11-29 (`mock`), theo §5 "Danh sách": bước nối của Orchestrator,
+   link "Liên quan" hai chiều, mở card mail / Teams thì đánh dấu đã đọc qua mock Work IQ, card giữ lại tới Đã xong / Ẩn.
+   [Work] cần kiểm: Work IQ có đánh dấu đã đọc được không và bằng tham số nào (`pnpm workiq-schema`, handoff §2b);
+   credit của bước nối. Chưa đo bằng eval: Task chưa có đáp án "Liên quan".
 
 ## 9. Định nghĩa xong M1
 
@@ -244,10 +265,12 @@ Judge chọn bằng `AGENTHUB_JUDGE` (`evals/judge.ts`): `copilot[:model]` (mặ
 - [ ] Bỏ một cổng hoặc agent trên UI; check việc vẫn chạy với phần còn lại. — [Home] mock xong; [Work].
 - [ ] Trạng thái đăng nhập của mọi cổng đúng với thực tế ở Work. — [Work].
 - [ ] Check việc ra card đúng §5 ở Work với 5 agent mặc định. — [Work].
-- [ ] Eval đạt ngưỡng §7 ở Work. — cần Task đã verify (Thành).
+- [ ] Eval đạt ngưỡng §7 ở Work. — 2 Task đã verify (`dev-morning-1`, `dev-incident-1`); chờ đo ở Work lần 13.
 - [x] `pnpm test` + `pnpm typecheck` xanh; mọi tính năng chạy được với `mock`. — 64/64 (2026-11-28, sau khi chuyển SDK v2).
 
 ## 10. Đã chốt thêm (2026-11-28)
+- [x] 2026-11-29 (Thành): "Liên quan" giữa card của 2 agent do 1 bước model của Orchestrator nối (không tool); mở chi tiết
+  card mail / Teams = người dùng đăng nhập đã xem, Agent Hub đánh dấu đã đọc trong nguồn; card giữ lại tới Đã xong / Ẩn.
 
 1. Giảm credit (§6 cách 1 và 2): **làm trong M1**, sau khi Work lần 12 xác nhận gọi thẳng tool chạy được. Card việc thiết kế sẵn theo hướng "code lấy dữ liệu, model phán đoán".
 2. Model / effort: **giữ mặc định**. Khi có Task đã verify, chạy eval trên vài tổ hợp (danh sách model từ Work lần 12), chọn tổ hợp rẻ nhất đạt ngưỡng.

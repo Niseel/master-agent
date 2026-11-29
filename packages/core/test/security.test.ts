@@ -5,7 +5,8 @@ import test from "node:test";
 import { adoConfigDirProblem, readerAgents, type AgentSpec } from "../src/agents.ts";
 import { loadConfig, normalizeRepo } from "../src/config.ts";
 import { byokOptions, mcpAuth, sessionTools, waitForMcp } from "../src/runtime/sdk.ts";
-import { audit, decide, denyHint, looksLikeWrite, redact } from "../src/security.ts";
+import { audit, decide, decideHubWrite, denyHint, looksLikeWrite, redact } from "../src/security.ts";
+import { markReadArgs } from "../src/gate-client.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -189,4 +190,25 @@ test("denyHint: a denied agent learns its allowed tools; '*' gets nothing extra"
   assert.equal(denyHint(reader), "", "readTools '*' has no list");
   // The audit/report reason stays short; only the model gets the list.
   assert.ok(!decide(code, "github-list").reason.includes("Chỉ dùng"));
+});
+
+test("hub write: only 'mark one mail / message read', never anything else, never a model's tool", () => {
+  const ok = markReadArgs({ source: "outlook", ref: "AAMkAGI2=" })!;
+  assert.deepEqual(ok, { path: "/me/messages/AAMkAGI2=", action: "PATCH", body: { isRead: true } });
+  assert.equal(decideHubWrite("do_action", ok).decision, "allow");
+  assert.equal(decideHubWrite("do_action", markReadArgs({ source: "teams", ref: "t1" })).decision, "allow");
+  assert.equal(markReadArgs({ source: "ado", ref: "1" }), null);
+  assert.equal(markReadArgs({ source: "outlook", ref: "../../me/sendMail" }), null, "an id from the model is never a path");
+  for (const bad of [
+    { ...ok, action: "POST" },
+    { ...ok, body: { isRead: true, flag: "x" } },
+    { ...ok, to: "x@example.com" },
+    { ...ok, path: "/me/sendMail" },
+    { ...ok, path: "/me/messages/a/forward" },
+  ]) {
+    assert.equal(decideHubWrite("do_action", bad).decision, "deny", JSON.stringify(bad));
+  }
+  assert.equal(decideHubWrite("fetch", ok).decision, "deny");
+  assert.ok(looksLikeWrite("workiq-do_action"), "do_action runs any action: a reader never gets it");
+  assert.ok(!looksLikeWrite("github-actions_list"));
 });

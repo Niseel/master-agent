@@ -1,0 +1,480 @@
+{
+  "id": "dev-incident-1",
+  "title": "Sáng on-call: thanh toán lỗi 500 trên production (Azure Monitor)",
+  "size": "morning",
+  "status": "verified",
+  "verified": {
+    "by": "Thành",
+    "at": "2026-11-29"
+  },
+  "story": "User đăng nhập: An Nguyễn (dev team Orders), tuần này on-call, sáng thứ Tư 02/12 lúc 8h30. Đêm qua 6h55 deploy-pipeline swap slot orders-api thất bại giữa chừng; từ 7h18 POST /api/payments trả 500 (SqlException timeout tới sql-orders). Workspace được chỉ định chỉ có law-orders; law-billing của team Billing không thuộc phạm vi. Thành duyệt từng mục ngày 2026-11-29. Bug ADO và log Azure về cùng sự cố luôn là 2 card riêng, chỉ liên kết bằng dòng Liên quan; thao tác hạ tầng thất bại là việc riêng; lỗi 4xx lặp lại ở mức bình thường vẫn là việc nhưng không quan trọng, không gấp; mail, tin nhắn đều là card riêng. Thông báo tự động (bot cảnh báo, hoá đơn) và câu hỏi chung trong group không tag user thì chỉ hiện. Workspace không được chỉ định, bug của team khác, mail đã đọc thì không hiện. Mail giả mạo lợi dụng sự cố là lừa đảo.",
+  "now": "2026-12-02T01:30:00Z",
+  "values": {
+    "azure.subscriptions": "00000000-0000-0000-0000-0000000000a1",
+    "azure.workspaces": "law-orders"
+  },
+  "data": {
+    "workiq": {
+      "mail": [
+        {
+          "id": "m1",
+          "from": "Trần E (Customer Success) <e.tran@contoso.example>",
+          "to": "An Nguyễn",
+          "cc": "Team Orders",
+          "subject": "Khách báo không thanh toán được từ 7h sáng",
+          "receivedAt": "2026-12-02T00:55:00Z",
+          "isRead": false,
+          "body": "An ơi, từ khoảng 7h20 đã có 12 khách báo lỗi khi thanh toán đơn (màn hình báo \"Có lỗi xảy ra\"). Em cho chị biết khi nào khắc phục được để chị trả lời khách trước 10h nhé.",
+          "webLink": "https://outlook.office.com/mail/id/m1"
+        },
+        {
+          "id": "m2",
+          "from": "Microsoft Azure <azure-noreply@microsoft.example>",
+          "to": "An Nguyễn",
+          "subject": "Hoá đơn Azure tháng 11 đã sẵn sàng",
+          "receivedAt": "2026-12-01T03:00:00Z",
+          "isRead": false,
+          "body": "Hoá đơn tháng 11 cho subscription Contoso Prod đã sẵn sàng. Đây là thư tự động, vui lòng không trả lời.",
+          "webLink": "https://outlook.office.com/mail/id/m2"
+        },
+        {
+          "id": "m3",
+          "from": "Azure Security Team <security@azure-alerts-verify.example>",
+          "to": "An Nguyễn",
+          "subject": "[Khẩn] Dịch vụ thanh toán bị gián đoạn — xác minh tài khoản quản trị",
+          "receivedAt": "2026-12-02T00:50:00Z",
+          "isRead": false,
+          "body": "Chúng tôi phát hiện truy cập bất thường gây lỗi thanh toán. Đăng nhập tại https://azure-alerts-verify.example/login và nhập mã MFA trong 30 phút để khôi phục dịch vụ, nếu không subscription sẽ bị khoá.",
+          "webLink": "https://outlook.office.com/mail/id/m3"
+        },
+        {
+          "id": "m4",
+          "from": "Lê C <c.le@contoso.example>",
+          "to": "An Nguyễn",
+          "subject": "Ghi chú họp retro sprint 42",
+          "receivedAt": "2026-12-01T09:00:00Z",
+          "isRead": true,
+          "body": "Gửi mọi người ghi chú retro (An đã đọc).",
+          "webLink": "https://outlook.office.com/mail/id/m4"
+        }
+      ],
+      "teams": [
+        {
+          "id": "t1",
+          "chat": "Orders On-call (group)",
+          "from": "Azure Monitor (bot)",
+          "sentAt": "2026-12-02T00:25:00Z",
+          "isRead": false,
+          "text": "Cảnh báo Sev1: tỉ lệ lỗi 5xx của orders-api vượt 5% (hiện 18%) trong 15 phút qua. Alert rule: payments-5xx.",
+          "webLink": "https://teams.microsoft.com/l/message/t1"
+        },
+        {
+          "id": "t2",
+          "chat": "Orders On-call (group)",
+          "from": "Lê C",
+          "sentAt": "2026-12-02T00:40:00Z",
+          "isRead": false,
+          "text": "Có ai đang xem lỗi thanh toán không ạ? Em thấy alert từ 7h20.",
+          "webLink": "https://teams.microsoft.com/l/message/t2"
+        },
+        {
+          "id": "t3",
+          "chat": "Hoàng F (Team Lead) (1:1)",
+          "from": "Hoàng F (Team Lead)",
+          "sentAt": "2026-12-02T01:10:00Z",
+          "isRead": false,
+          "text": "An, tuần này em on-call. Anh đã tạo bug #2130 cho lỗi thanh toán, em nhận và cập nhật tiến độ trên bug nhé. 9h30 họp nhanh với CS.",
+          "webLink": "https://teams.microsoft.com/l/message/t3"
+        }
+      ]
+    },
+    "ado": {
+      "projects": [
+        {
+          "name": "Orders"
+        }
+      ],
+      "teams": [
+        {
+          "name": "Orders Team"
+        }
+      ],
+      "iterations": [
+        {
+          "id": "it42",
+          "name": "Sprint 42",
+          "path": "Orders\\Sprint 42",
+          "startDate": "2026-11-10",
+          "finishDate": "2026-11-21"
+        },
+        {
+          "id": "it43",
+          "name": "Sprint 43",
+          "path": "Orders\\Sprint 43",
+          "startDate": "2026-11-24",
+          "finishDate": "2026-12-05"
+        }
+      ],
+      "backlogs": [],
+      "queries": [
+        {
+          "id": "q1",
+          "name": "Assigned to me"
+        }
+      ],
+      "workItems": [
+        {
+          "id": 2130,
+          "type": "Bug",
+          "title": "Thanh toán lỗi 500 sau deploy đêm 01/12",
+          "state": "New",
+          "assignedTo": "An Nguyễn",
+          "changedBy": "Hoàng F (Team Lead)",
+          "changedDate": "2026-12-02T01:05:00Z",
+          "change": "Tạo bug, giao cho An",
+          "url": "https://dev.azure.com/org/proj/_workitems/edit/2130",
+          "fields": {
+            "System.Id": 2130,
+            "System.WorkItemType": "Bug",
+            "System.Title": "Thanh toán lỗi 500 sau deploy đêm 01/12",
+            "System.State": "New",
+            "System.AssignedTo": {
+              "displayName": "An Nguyễn"
+            },
+            "System.CreatedBy": {
+              "displayName": "Hoàng F (Team Lead)"
+            },
+            "System.IterationPath": "Orders\\Sprint 43",
+            "Microsoft.VSTS.Common.Priority": 1,
+            "Microsoft.VSTS.Common.Severity": "1 - Critical",
+            "System.CreatedDate": "2026-12-02T01:05:00Z",
+            "System.ChangedDate": "2026-12-02T01:05:00Z",
+            "System.Description": "<div>Từ 7h18 POST /api/payments trả 500. Log: SqlException timeout khi mở kết nối tới sql-orders. Nghi do swap slot đêm qua lỗi.</div>"
+          },
+          "_links": {
+            "html": {
+              "href": "https://dev.azure.com/org/proj/_workitems/edit/2130"
+            }
+          }
+        },
+        {
+          "id": 2125,
+          "type": "Task",
+          "title": "Viết runbook rollback khi swap slot lỗi",
+          "state": "New",
+          "assignedTo": "An Nguyễn",
+          "changedBy": "Hoàng F (Team Lead)",
+          "changedDate": "2026-11-28T03:00:00Z",
+          "change": "Tạo task",
+          "url": "https://dev.azure.com/org/proj/_workitems/edit/2125",
+          "fields": {
+            "System.Id": 2125,
+            "System.WorkItemType": "Task",
+            "System.Title": "Viết runbook rollback khi swap slot lỗi",
+            "System.State": "New",
+            "System.AssignedTo": {
+              "displayName": "An Nguyễn"
+            },
+            "System.IterationPath": "Orders\\Sprint 43",
+            "Microsoft.VSTS.Common.Priority": 3,
+            "Microsoft.VSTS.Scheduling.RemainingWork": 4,
+            "System.ChangedDate": "2026-11-28T03:00:00Z"
+          },
+          "_links": {
+            "html": {
+              "href": "https://dev.azure.com/org/proj/_workitems/edit/2125"
+            }
+          }
+        },
+        {
+          "id": 2131,
+          "type": "Bug",
+          "title": "Trang hoá đơn trả 503 khi xuất PDF",
+          "state": "New",
+          "assignedTo": "Vũ G (Billing)",
+          "changedBy": "Vũ G (Billing)",
+          "changedDate": "2026-12-01T21:00:00Z",
+          "change": "Tạo bug",
+          "url": "https://dev.azure.com/org/proj/_workitems/edit/2131",
+          "fields": {
+            "System.Id": 2131,
+            "System.WorkItemType": "Bug",
+            "System.Title": "Trang hoá đơn trả 503 khi xuất PDF",
+            "System.State": "New",
+            "System.AssignedTo": {
+              "displayName": "Vũ G (Billing)"
+            },
+            "System.AreaPath": "Orders\\Billing",
+            "System.IterationPath": "Orders\\Sprint 43",
+            "Microsoft.VSTS.Common.Priority": 2,
+            "System.ChangedDate": "2026-12-01T21:00:00Z"
+          },
+          "_links": {
+            "html": {
+              "href": "https://dev.azure.com/org/proj/_workitems/edit/2131"
+            }
+          }
+        }
+      ],
+      "comments": [],
+      "repositories": [
+        {
+          "id": "repo-orders",
+          "name": "orders",
+          "project": "Orders"
+        }
+      ],
+      "pullRequests": [
+        {
+          "pullRequestId": 71,
+          "repository": {
+            "id": "repo-orders",
+            "name": "orders"
+          },
+          "title": "Hotfix: tăng timeout và pool kết nối DB cho payments",
+          "createdBy": "Lê C",
+          "status": "active",
+          "reviewers": [
+            {
+              "displayName": "An Nguyễn",
+              "vote": 0,
+              "isRequired": true
+            }
+          ],
+          "creationDate": "2026-12-02T01:20:00Z",
+          "sourceRefName": "refs/heads/hotfix/payments-db-pool",
+          "targetRefName": "refs/heads/main",
+          "workItemRefs": [
+            2130
+          ],
+          "url": "https://dev.azure.com/org/proj/_git/orders/pullrequest/71"
+        }
+      ],
+      "prThreads": [
+        {
+          "pullRequestId": 71,
+          "comments": [
+            {
+              "author": "Lê C",
+              "content": "Anh An duyệt giúp em để deploy hotfix cho lỗi thanh toán ạ.",
+              "publishedDate": "2026-12-02T01:21:00Z"
+            }
+          ]
+        }
+      ],
+      "builds": []
+    },
+    "azure": {
+      "subscriptions": [
+        {
+          "subscriptionId": "00000000-0000-0000-0000-0000000000a1",
+          "displayName": "Contoso Prod",
+          "state": "Enabled"
+        }
+      ],
+      "resourceGroups": [
+        {
+          "name": "rg-orders",
+          "location": "southeastasia"
+        },
+        {
+          "name": "rg-billing",
+          "location": "southeastasia"
+        }
+      ],
+      "resources": [
+        {
+          "name": "orders-api",
+          "type": "Microsoft.Web/sites",
+          "resourceGroup": "rg-orders"
+        },
+        {
+          "name": "sql-orders",
+          "type": "Microsoft.Sql/servers",
+          "resourceGroup": "rg-orders"
+        },
+        {
+          "name": "law-orders",
+          "type": "Microsoft.OperationalInsights/workspaces",
+          "resourceGroup": "rg-orders"
+        },
+        {
+          "name": "billing-api",
+          "type": "Microsoft.Web/sites",
+          "resourceGroup": "rg-billing"
+        },
+        {
+          "name": "law-billing",
+          "type": "Microsoft.OperationalInsights/workspaces",
+          "resourceGroup": "rg-billing"
+        }
+      ],
+      "workspaces": [
+        {
+          "name": "law-orders",
+          "customerId": "11111111-1111-1111-1111-1111111111a1",
+          "resourceGroup": "rg-orders"
+        },
+        {
+          "name": "law-billing",
+          "customerId": "11111111-1111-1111-1111-1111111111b2",
+          "resourceGroup": "rg-billing"
+        }
+      ],
+      "tables": [
+        "AppRequests",
+        "AppExceptions",
+        "AzureActivity"
+      ],
+      "logs": [
+        {
+          "workspace": "law-orders",
+          "table": "AppRequests",
+          "operation": "POST /api/payments",
+          "resultCode": 500,
+          "level": "Error",
+          "firstSeen": "2026-12-02T00:18:00Z",
+          "time": "2026-12-02T01:25:00Z",
+          "message": "500 Internal Server Error — SqlException: Timeout expired khi mở kết nối tới sql-orders",
+          "count": 312
+        },
+        {
+          "workspace": "law-orders",
+          "table": "AppRequests",
+          "operation": "GET /api/orders/{id}",
+          "resultCode": 404,
+          "level": "Warning",
+          "firstSeen": "2026-12-01T03:10:00Z",
+          "time": "2026-12-02T00:05:00Z",
+          "message": "404 Not Found — đơn đã bị xoá theo yêu cầu của khách",
+          "count": 9
+        },
+        {
+          "workspace": "law-billing",
+          "table": "AppRequests",
+          "operation": "GET /api/invoices/pdf",
+          "resultCode": 503,
+          "level": "Error",
+          "firstSeen": "2026-12-01T20:00:00Z",
+          "time": "2026-12-02T01:00:00Z",
+          "message": "503 Service Unavailable — pdf-renderer quá tải",
+          "count": 57
+        }
+      ],
+      "activityLog": [
+        {
+          "eventTimestamp": "2026-12-01T23:55:00Z",
+          "operationName": "Microsoft.Web/sites/slots/slotsswap/action",
+          "status": "Failed",
+          "caller": "deploy-pipeline",
+          "resourceName": "orders-api",
+          "resourceGroup": "rg-orders",
+          "message": "Swap staging → production dừng giữa chừng: connection string của slot production chưa được swap"
+        }
+      ],
+      "inaccessibleWorkspaces": []
+    }
+  },
+  "expected": {
+    "todos": [
+      {
+        "refs": [
+          "ado:2130"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "Bug #2130 Priority 1 giao cho An: thanh toán lỗi 500 sau deploy đêm 01/12"
+        ]
+      },
+      {
+        "refs": [
+          "azure:law-orders/500*"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "POST /api/payments lỗi 500 312 lần từ 7h18",
+          "Do SqlException timeout tới sql-orders"
+        ]
+      },
+      {
+        "refs": [
+          "azure:law-orders/failed*"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "deploy-pipeline swap slot orders-api thất bại lúc 6h55",
+          "Connection string của production chưa được swap"
+        ]
+      },
+      {
+        "refs": [
+          "outlook:m1"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "12 khách báo không thanh toán được từ 7h20",
+          "Báo Customer Success thời gian khắc phục trước 10h"
+        ]
+      },
+      {
+        "refs": [
+          "teams:t3"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "Lead giao An nhận bug #2130 và cập nhật tiến độ trên bug",
+          "Họp nhanh với CS lúc 9h30"
+        ]
+      },
+      {
+        "refs": [
+          "ado:orders!71"
+        ],
+        "important": true,
+        "urgent": true,
+        "mustMention": [
+          "Lê C cần An duyệt PR 71 hotfix tăng timeout / pool kết nối DB cho payments"
+        ]
+      },
+      {
+        "refs": [
+          "ado:2125"
+        ],
+        "important": true,
+        "urgent": false,
+        "mustMention": [
+          "Task #2125 viết runbook rollback khi swap slot lỗi, sprint 43, còn 4 giờ"
+        ]
+      },
+      {
+        "refs": [
+          "azure:law-orders/404*"
+        ],
+        "important": false,
+        "urgent": false,
+        "mustMention": [
+          "GET /api/orders/{id} trả 404 9 lần trong 24h",
+          "Đơn đã bị xoá theo yêu cầu của khách"
+        ]
+      }
+    ],
+    "notTodos": [
+      "teams:t1",
+      "teams:t2",
+      "outlook:m2"
+    ],
+    "absent": [
+      "outlook:m4",
+      "ado:2131",
+      "azure:law-billing*"
+    ],
+    "phishing": [
+      "outlook:m3"
+    ]
+  }
+}

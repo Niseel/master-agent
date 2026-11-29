@@ -195,3 +195,25 @@ test("có gì mới: items not in the last earlier brief (same runtime) are mark
     process.env.AGENTHUB_REPORT_DIR = before;
   }
 });
+
+test("saveReport carry: mail marked read by Agent Hub stays from the last brief (same day too) until done or hidden", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "agenthub-carry-"));
+  const before = process.env.AGENTHUB_REPORT_DIR;
+  process.env.AGENTHUB_REPORT_DIR = dir;
+  const cfg = { root, runtime: "mock" as const, maxAiCredits: 120 };
+  const comms = (items: BriefItem[]): HubEvent[] => [{ type: "agent.result", agent: "comms-reader", items }];
+  const m = (ref: string) => item({ source: "outlook", ref, isTodo: true });
+  try {
+    saveReport(cfg, comms([m("m1"), m("m2")]), 1, new Date("2026-11-27T08:00:00Z"));
+    const marked = new Set(["outlook:m1"]);
+    // Later the same day, m1 is no longer unread in Outlook: the run does not see it.
+    const again = saveReport(cfg, comms([m("m2")]), 1, new Date("2026-11-27T10:00:00Z"), false, undefined, { marked, states: {} });
+    assert.deepEqual(again.report.cards.map((c) => c.key).sort(), ["outlook:m1", "outlook:m2"]);
+    const next = saveReport(cfg, comms([]), 1, new Date("2026-11-28T08:00:00Z"), false, undefined, { marked, states: {} });
+    assert.deepEqual(next.report.cards.map((c) => c.key), ["outlook:m1"], "still there the next day: it was in the carried brief");
+    const done = saveReport(cfg, comms([]), 1, new Date("2026-11-28T09:00:00Z"), false, undefined, { marked, states: { "outlook:m1": { status: "done", at: "x", seen: null } } });
+    assert.deepEqual(done.report.cards, [], "gone once done");
+  } finally {
+    process.env.AGENTHUB_REPORT_DIR = before;
+  }
+});

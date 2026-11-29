@@ -67,7 +67,12 @@ if (kind === "workiq") {
   server.registerTool(
     "do_action",
     { description: "Run a WorkIQ action, including write operations", inputSchema: { path: z.string(), action: z.string(), body: z.unknown().optional() } },
-    async () => json({ error: NEVER }),
+    // Only "đã đọc", which Agent Hub calls itself when the user opens a card (core/src/gate-client.ts), never an agent.
+    // ponytail: real params unknown until Work; this follows Microsoft Graph (PATCH isRead).
+    async ({ path: p, action, body }) => {
+      if (action !== "PATCH" || (body as { isRead?: unknown } | undefined)?.isRead !== true) return json({ error: NEVER });
+      return entities[p] ? json({ path: p, isRead: true }) : fail(`Entity ${p} not found`);
+    },
   );
   server.registerTool(
     "accept_eula",
@@ -251,7 +256,8 @@ if (kind === "workiq") {
               `\r\nInner: SyntaxError SYN0002 Query could not be parsed at 'last'"}`,
           );
         }
-        return data.logs;
+        // Rows of the queried table; a row with `workspace` belongs to that workspace only.
+        return data.logs.filter((l: { table: string; workspace?: string }) => l.table === table && (!l.workspace || l.workspace === p.workspace));
       },
     },
     monitor_activitylog_list: { required: ["resource-name"], optional: ["resource-group", "resource-type", "hours", "top"], run: () => data.activityLog },
@@ -280,7 +286,7 @@ if (kind === "workiq") {
       if (missing.length) return fail(`Missing Required options: ${missing.map((p) => `--${p}`).join(", ")}`);
       // Real cause at Work: the server's identity could not see the workspace (403 one run, 404 the next).
       // ponytail: message tails after "\r\nSt..." / "please ref..." were truncated in the feedback; reconstructed.
-      const denied = data.inaccessibleWorkspaces.find((w: { name: string }) => w.name === parameters.workspace);
+      const denied = (data.inaccessibleWorkspaces ?? []).find((w: { name: string }) => w.name === parameters.workspace);
       if (denied?.status === 403) {
         return fail(`{"status":403,"message":"The provided credentials have insufficient access to perform the requested operation\r\nStatus: 403 (Forbidden)\r\nErrorCode: InsufficientAccessError"}`);
       }

@@ -31,7 +31,9 @@ test("dashboard state: brief-ok ends with every agent done or warned, credits su
   assert.equal(v.servers.azure.status, "warning");
   assert.equal(v.servers.ado.status, "done", "a WIQL error the model retried past does not mark the server");
   assert.ok(v.agents["board-reader"].calls.some((c) => c.hint?.includes("@Follows")), "but the call log keeps it with its hint");
-  assert.equal(v.usedAiCredits, 35.5);
+  assert.equal(v.usedAiCredits, 36.5, "agents + the Orchestrator's Liên quan step");
+  assert.equal(v.orchestratorCredits, 1);
+  assert.deepEqual(v.orchestratorMessages, ["Bước nối Liên quan: model đề xuất 4 cặp"]);
   assert.ok(v.agents["code-reader"].calls.some((c) => c.tool === "add_issue_comment" && c.denied), "a write tool is denied, not queued");
   assert.ok(v.agents["comms-reader"].calls.some((c) => c.denied), "denied call kept in the agent's log");
   assert.equal(Object.values(v.agents).reduce((n, a) => n + a.items, 0), 12);

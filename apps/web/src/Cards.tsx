@@ -2,22 +2,26 @@
 import { useState } from "react";
 import { refOf } from "@agenthub/core/brief";
 import { QUADRANT_LABEL, senderRules, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
-import type { Snapshot } from "./state.ts";
+import type { Reads, Snapshot } from "./state.ts";
 
 type Filter = "todo" | "done" | "hidden" | "other";
 const FILTER_LABEL: Record<Filter, string> = { todo: "Cần làm", done: "Đã xong", hidden: "Đã ẩn", other: "Mục khác" };
 const http = (u: string | null) => (u && /^https?:\/\//i.test(u) ? u : null);
+const isMail = (v: CardView) => v.items.some((i) => i.source === "outlook" || i.source === "teams");
 
 export function Cards({
   snap,
   running,
   onMark,
+  onRead,
   onExport,
   onSender,
 }: {
   snap: Snapshot;
   running: boolean;
   onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
+  /** The user opened the card (or pressed Đã xem): its mail / Teams get marked read in the source. */
+  onRead: (key: string) => void;
   onExport: () => void;
   /** Add a sender to the "always important" (vip) or "ignore" (muted) list of the shared rules. */
   onSender: (list: "vip" | "muted", sender: string) => void;
@@ -74,12 +78,17 @@ export function Cards({
             key={v.key}
             v={v}
             open={open === v.key}
-            onToggle={() => setOpen(open === v.key ? null : v.key)}
+            onToggle={() => {
+              if (open !== v.key && isMail(v)) onRead(v.key);
+              setOpen(open === v.key ? null : v.key);
+            }}
             onMark={onMark}
+            reads={snap.reads}
             links={v.related.map((r) => ({ ref: r, card: views.find((x) => x.items.some((i) => refOf(i) === r)) }))}
             onOpen={(key) => {
               const target = views.find((x) => x.key === key);
               if (target) setFilter(target.isTodo ? (target.state === "done" ? "done" : target.state === "hidden" ? "hidden" : "todo") : "other");
+              if (target && isMail(target)) onRead(key);
               setOpen(key);
             }}
           />
@@ -108,7 +117,13 @@ export function Cards({
                     )}
                   </span>
                   <span className="unread-actions">
-                    <button onClick={() => onMark(v.key, { status: "done" })} title="Ẩn khỏi danh sách này (vào Đã xong)">
+                    <button
+                      onClick={() => {
+                        onMark(v.key, { status: "done" });
+                        onRead(v.key);
+                      }}
+                      title="Ẩn khỏi danh sách này (vào Đã xong) và đánh dấu đã đọc trong Outlook / Teams"
+                    >
                       Đã xem
                     </button>
                     {from && (
@@ -141,11 +156,13 @@ function CardItem({
   onMark,
   links,
   onOpen,
+  reads,
 }: {
   v: CardView;
   open: boolean;
   onToggle: () => void;
   onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
+  reads: Reads;
   /** Items this card is only about (separate cards). */
   links: Link[];
   onOpen: (key: string) => void;
@@ -183,12 +200,12 @@ function CardItem({
           )}
         </div>
       )}
-      {open && <CardDetail v={v} onMark={onMark} />}
+      {open && <CardDetail v={v} onMark={onMark} reads={reads} />}
     </li>
   );
 }
 
-function CardDetail({ v, onMark }: { v: CardView; onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void }) {
+function CardDetail({ v, onMark, reads }: { v: CardView; onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void; reads: Reads }) {
   const [draft, setDraft] = useState("");
   const save = (todos: TodoStep[]) => onMark(v.key, { todos });
   const steps = v.steps;
@@ -248,6 +265,7 @@ function CardDetail({ v, onMark }: { v: CardView; onMark: (key: string, change: 
             )}
           </div>
           <div className="origin-text">{i.detail || i.summary}</div>
+          {(i.source === "outlook" || i.source === "teams") && <ReadMark at={reads.marked[refOf(i)]} error={reads.errors[refOf(i)]} source={SOURCE_LABEL[i.source]} />}
           {i.images.filter(http).length > 0 && (
             <div className="images">
               {i.images.filter(http).map((u, k) => (
@@ -273,4 +291,11 @@ function CardDetail({ v, onMark }: { v: CardView; onMark: (key: string, change: 
       </div>
     </div>
   );
+}
+
+/** Whether opening the card marked this mail / message read in its source. */
+function ReadMark({ at, error, source }: { at?: string; error?: string; source: string }) {
+  if (at) return <div className="read-mark ok">✓ Đã đánh dấu đã đọc trong {source}</div>;
+  if (error) return <div className="read-mark error">Chưa đánh dấu được đã đọc trong {source}: {error}</div>;
+  return <div className="read-mark muted">Đang đánh dấu đã đọc trong {source}…</div>;
 }

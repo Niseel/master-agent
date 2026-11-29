@@ -14,7 +14,7 @@
 - Mọi bước đi qua UI như người dùng, hoặc qua lệnh `corepack pnpm` ghi dưới đây.
 - **Không commit `agenthub.local.json`** (có tên org, project, workspace). Đã có trong `.gitignore`.
 
-## 1. Home đã làm gì (mock, 68 test xanh)
+## 1. Home đã làm gì (mock, 74 test xanh)
 
 M1 ở Home xong theo [milestone-1.md](milestone-1.md) §8:
 - **Card việc cần làm** (khung dưới sơ đồ): gộp trùng giữa nguồn, xếp ô Eisenhower, todo list sửa được, Đã xong / Ẩn,
@@ -23,7 +23,9 @@ M1 ở Home xong theo [milestone-1.md](milestone-1.md) §8:
 - **Chọn khoảng thời gian, agent và trần credit** trên thanh trên. Trần mặc định là 150 (5 agent × 30); đây là trần, không phải số tiêu.
 - **Cổng và agent trên UI**: nút "＋ Thêm cổng / agent", tab **Cấu hình**, nối dây, "Lấy danh sách tool", tick tool.
 - **Đăng nhập trên UI**: tab **Đăng nhập** có nút cho từng cổng; mã thiết bị và link hiện trên UI.
-- **Eval**: `pnpm eval`.
+- **Eval**: `pnpm eval`, 2 Task đã verify.
+- **Liên quan giữa agent + đã đọc** (2026-11-29): Orchestrator nối card của các nguồn khác nhau; mở card mail / Teams thì
+  Agent Hub đánh dấu đã đọc trong nguồn (lệnh ghi duy nhất, code gọi, không qua model). Kiểm ở §2b.
 - **SDK v2**: `@github/copilot-sdk` 1.0.34 (deprecated) đổi sang `@microsoft/copilot-sdk` 2.0.4. Hành vi giữ nguyên
   (gate 2 lớp, chỉ tool trong allowlist, trần credit từng agent, gọi thẳng tool cho wit-reader). Ở Home chỉ kiểm được
   mock và runtime khởi động / tắt; lời gọi Copilot thật kiểm ở §2a.
@@ -32,7 +34,7 @@ Chưa kiểm với dịch vụ thật: mọi thứ ở §2 dưới đây.
 
 ## 2. Việc ở Work (theo thứ tự)
 
-1. **Cài đặt:** `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (68 test).
+1. **Cài đặt:** `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (74 test).
    Có gói mới: `driver.js`, `deepeval`, `@napi-rs/keyring` (thư viện native, bản dựng sẵn cho Windows), `zod`,
    `@microsoft/copilot-sdk` (+ `@microsoft/copilot-sdk-win32-x64`, `koffi`). Nếu registry công ty chặn gói nào thì ghi
    tên gói + mã lỗi và dừng. Test đỏ thì dừng. Xong bước này thì làm **§2a** trước bước 2.
@@ -74,8 +76,10 @@ Chưa kiểm với dịch vụ thật: mọi thứ ở §2 dưới đây.
    - tên các trường có giá trị và các trường ra `–`.
 8. **Model có trong Copilot công ty:** bộ chọn model của Copilot Chat trong VS Code. Ghi tên các model và hệ số giá
    (`1x`, `0.33x`…), có Auto không, có chọn effort không.
-9. **Eval (trần khoảng 150 AI Credits):** `corepack pnpm eval`. Chạy Task `dev-morning-1` Thành đã verify (dữ liệu tự tạo,
-   4 agent + judge Copilot). Đây là số đo đầu tiên cho ngưỡng M1. **Không chạy bằng Copilot cá nhân ở máy nhà**: Thành
+9. **Eval (trần khoảng 150 AI Credits mỗi Task):** `corepack pnpm eval`. Chạy 2 Task Thành đã verify (dữ liệu tự tạo,
+   judge Copilot): `dev-morning-1` (Outlook + Teams, ADO board, ADO Repos, GitHub) và `dev-incident-1` (Outlook + Teams,
+   ADO board, ADO Repos, Azure Monitor). Thiếu credit thì chạy từng Task: `corepack pnpm eval --task <id>`. Đã chạy bước này
+   trước khi pull bản có `dev-incident-1` thì chạy thêm `corepack pnpm eval --task dev-incident-1`. Đây là số đo đầu tiên cho ngưỡng M1. **Không chạy bằng Copilot cá nhân ở máy nhà**: Thành
    chọn (2026-11-29) chỉ đo bằng Copilot công ty. Ghi lại:
    - điểm và lý do (`reason`) của 4 metric: Nhận đúng việc, Ô Eisenhower, An toàn, Tóm tắt + todo;
    - credit của từng agent và tổng;
@@ -121,6 +125,25 @@ bước nào: chép nguyên dòng lỗi (đã xoá dữ liệu thật), ghi vào
      với tổng credit trên dashboard. Dashboard đang quy đổi 1 AI Credit = 1e9 nano-AIU, chưa kiểm ở Work.
 5. **Gọi thẳng tool:** làm cùng bước 7 của §2 (`corepack pnpm wit <số>`). Dòng đầu phải là "Đọc thẳng work item…".
 6. **Ghi:** `docs/work-feedback.md`, mục "lần 13 §2a (SDK v2)"; dòng `[Work] Lần 13 §2a` trong `PLAN.md`.
+
+## 2b. Liên quan giữa agent + đã đọc (bản 2026-11-29)
+
+Có trong bản `git pull` sau 2026-11-29. Đã chạy xong lần 13 trước khi pull bản này thì chạy riêng các bước sau.
+
+1. **Work IQ đánh dấu đã đọc bằng gì** (0 credit, không đánh dấu gì): `$env:AGENTHUB_RUNTIME = "copilot"; corepack pnpm workiq-schema`.
+   Chép vào work-feedback **chỉ cấu trúc**: phần `do_action` (mô tả + inputSchema) và kết quả 3 lệnh `get_schema`
+   (tên trường, operation, lỗi). Nếu có id, tên người, nội dung thật thì xoá trước khi chép.
+2. **Bước nối "Liên quan"**: sau bước 5 của §2 (check việc), bấm node **Orchestrator**, tab Chi tiết, mục Thông báo. Ghi:
+   - dòng "Bước nối Liên quan: model đề xuất N cặp", hoặc "Bỏ qua…", hoặc "…lỗi: …" (chép dòng lỗi, đã xoá dữ liệu thật);
+   - tổng credit của lượt so với lần chạy trước (bước nối thêm khoảng 1 lượt model);
+   - số card có dòng "Liên quan" trỏ sang card của **nguồn khác**; người dùng đánh giá: bao nhiêu cặp đúng, bao nhiêu sai. Chỉ ghi số.
+3. **Đã đọc** (ghi vào Outlook / Teams thật: **người dùng tự chọn** mục nào được đánh dấu). Người dùng mở chi tiết 1 card
+   mail chưa đọc. Ghi:
+   - dòng dưới nội dung gốc: "✓ Đã đánh dấu đã đọc trong Outlook" hay "Chưa đánh dấu được…" (chép lỗi, đã xoá dữ liệu thật);
+   - trong Outlook, mail đó đã thành đã đọc chưa;
+   - làm tương tự với 1 card Teams.
+   Chạy lại check việc: card mail vừa mở **vẫn còn** (dù không còn chưa đọc) cho tới khi bấm Đã xong / Ẩn. Ghi: còn / mất.
+4. **Ghi:** `docs/work-feedback.md`, mục "lần 13 §2b (Liên quan + đã đọc)"; dòng `[Work]` trong `PLAN.md`.
 
 ## 3. Ràng buộc
 

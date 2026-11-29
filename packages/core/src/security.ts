@@ -8,7 +8,7 @@ export type Decision = "allow" | "deny";
 const WRITE_WORDS = new Set(
   ("create update delete remove send post reply forward write merge close reopen assign add edit patch " +
     "set move approve dismiss run rerun trigger cancel push upload comment star fork transfer lock " +
-    "restart start stop deploy scale invoke execute mark resolve").split(" "),
+    "restart start stop deploy scale invoke execute mark resolve action").split(" "),
 );
 
 /** Split `ado-wit_updateWorkItem` into [ado, wit, update, work, item]. */
@@ -39,6 +39,28 @@ export function decide(agent: AgentSpec, tool: string): { decision: Decision; re
 }
 
 export { DENIED_PREFIX } from "./hints.ts";
+
+/** An item id from a source: never a path separator, query or space (the id comes through the model). */
+export const ITEM_ID = /^[A-Za-z0-9._=+-]{1,400}$/;
+const READ_PATH = /^\/me\/(messages|chats\/messages)\/([^/]+)$/;
+
+/**
+ * The only write Agent Hub makes, and never through a model: mark one mail / Teams message read in its source when
+ * the signed-in user opens its card (Thành, 2026-11-29). Exactly this call on the Work IQ gate; anything else is denied.
+ * `tool` is the server-relative name.
+ */
+export function decideHubWrite(tool: string, args: unknown): { decision: Decision; reason: string } {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const body = a.body as Record<string, unknown> | undefined;
+  const id = typeof a.path === "string" ? a.path.match(READ_PATH)?.[2] : undefined;
+  const ok =
+    tool === "do_action" &&
+    Object.keys(a).sort().join() === "action,body,path" &&
+    a.action === "PATCH" &&
+    !!body && Object.keys(body).join() === "isRead" && body.isRead === true &&
+    !!id && ITEM_ID.test(id);
+  return ok ? { decision: "allow", reason: "Đánh dấu đã đọc khi người dùng mở card" } : { decision: "deny", reason: `Hub chỉ được đánh dấu đã đọc (${tool})` };
+}
 
 /**
  * Extra text for the model when a call is denied: the tools it may call. The model sees this reason and fixes a

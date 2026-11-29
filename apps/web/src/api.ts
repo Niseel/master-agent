@@ -2,7 +2,7 @@
 import type { CardStates, TodoStep } from "@agenthub/core/cards";
 import type { HubFile } from "@agenthub/core/hub-config";
 import type { ToolInfo } from "@agenthub/core/tool-list";
-import type { ReportSummary, RunStatus, Snapshot, Timed } from "./state.ts";
+import type { Reads, ReportSummary, RunStatus, Snapshot, Timed } from "./state.ts";
 
 export type { AuthStatus } from "@agenthub/core/auth";
 export interface LoginEvent {
@@ -27,6 +27,8 @@ export interface RunOptions {
 }
 export const run = (prompt: string, opts: RunOptions) => post("/api/run", { prompt, ...opts });
 export const markCard = (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => post("/api/cards", { key, ...change });
+/** The user opened a card: its mail / Teams are marked read in the source (the result comes as `reads`). */
+export const readCard = (key: string) => post("/api/read", { key });
 export const exportMarkdown = async () => {
   const res = await fetch("/api/export.md");
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
@@ -51,6 +53,7 @@ export function subscribe(on: {
   run: (r: { status: RunStatus; prompt?: string; report?: ReportSummary | null }) => void;
   cards: (states: CardStates) => void;
   login: (e: LoginEvent) => void;
+  reads: (r: Reads) => void;
   connection: (ok: boolean) => void;
 }) {
   const es = new EventSource("/api/events");
@@ -59,6 +62,7 @@ export function subscribe(on: {
   es.addEventListener("run", (m) => on.run(JSON.parse(m.data)));
   es.addEventListener("cards", (m) => on.cards(JSON.parse(m.data)));
   es.addEventListener("login", (m) => on.login(JSON.parse(m.data)));
+  es.addEventListener("reads", (m) => on.reads(JSON.parse(m.data)));
   es.onopen = () => on.connection(true);
   es.onerror = () => on.connection(false);
   return () => es.close();

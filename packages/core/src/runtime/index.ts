@@ -32,8 +32,12 @@ export class EventQueue<T> implements AsyncIterable<T> {
   private waiting: ((r: IteratorResult<T>) => void) | null = null;
   private closed = false;
 
+  /** `tap` sees every pushed item (the SDK runtime keeps the agents' results for the "Liên quan" step). */
+  constructor(private readonly tap?: (item: T) => void) {}
+
   push(item: T) {
     if (this.closed) return;
+    this.tap?.(item);
     if (this.waiting) {
       this.waiting({ value: item, done: false });
       this.waiting = null;

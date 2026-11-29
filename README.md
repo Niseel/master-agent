@@ -21,7 +21,7 @@ Bàn giao giữa hai môi trường: Home → Work [docs/handoff-copilot.md](doc
 | Phase 1: `pnpm brief` runtime `copilot` ở Work | ✅ lần 8: 4/4 agent, 55s, 33/120 AI Credits, không tool ghi nào được gọi |
 | Phase 2: dashboard `pnpm dashboard` | ✅ `mock` ở Home; ✅ Work lần 9 (runtime `copilot`, 52.8s, 31.39/120 AI Credits) |
 | wit-reader: đọc đủ trường một work item (`pnpm wit <số>`), gọi thẳng tool, 0 credit | ✅ `mock` ở Home; ⏳ [Work] gọi thẳng có chạy không |
-| Milestone 1: card việc cần làm, quản lý cổng / agent trên UI, đăng nhập trên UI, eval | ✅ `mock` ở Home (2026-11-28); ⏳ [Work] lần 13; ⏳ Task eval đã verify — [docs/milestone-1.md](docs/milestone-1.md) |
+| Milestone 1: card việc cần làm, quản lý cổng / agent trên UI, đăng nhập trên UI, eval | ✅ `mock` ở Home (2026-11-28); ⏳ [Work] lần 13; 2 Task eval đã verify, ⏳ đo ở Work — [docs/milestone-1.md](docs/milestone-1.md) |
 
 ## Tính năng dùng được (Milestone 1)
 

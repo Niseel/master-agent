@@ -54,7 +54,7 @@ export const TOUR: Step[] = [
   {
     el: "report",
     title: "Việc cần làm",
-    text: "Mỗi card là một việc, xếp theo ô Eisenhower (Làm ngay, Lên lịch, Làm nhanh hoặc nhờ người, Để sau) rồi Priority ADO và hạn. Chỉ gộp khi cùng một hành động hoặc cùng work item / PR; mục chỉ nhắc tới việc khác là card riêng, có dòng \"Liên quan\" bấm sang được.",
+    text: "Mỗi card là một việc, xếp theo ô Eisenhower (Làm ngay, Lên lịch, Làm nhanh hoặc nhờ người, Để sau) rồi Priority ADO và hạn. Chỉ gộp khi cùng một hành động hoặc cùng work item / PR; mục chỉ nhắc tới việc khác là card riêng, có dòng \"Liên quan\" ở cả hai card, bấm sang được. Liên quan giữa các nguồn (bug ADO ↔ log Azure) do Orchestrator nối sau khi các agent xong.",
   },
   {
     el: "report",
@@ -64,7 +64,7 @@ export const TOUR: Step[] = [
   {
     el: "report",
     title: "Làm việc với card",
-    text: "Bấm card: nội dung gốc, link, todo list (sửa, thêm, sắp xếp, gạch, tick); Đã xong hoặc Ẩn. Nguồn đổi sau đó thì card hiện lại với nhãn \"Cập nhật mới\". Bộ lọc Cần làm / Đã xong / Đã ẩn / Mục khác; Xuất Markdown để dán chỗ khác.",
+    text: "Bấm card: nội dung gốc, link, todo list (sửa, thêm, sắp xếp, gạch, tick); Đã xong hoặc Ẩn. Mở card mail / Teams (hoặc bấm Đã xem) thì mục đó được đánh dấu đã đọc trong Outlook / Teams; card vẫn ở đây tới khi Đã xong hoặc Ẩn. Nguồn đổi sau đó thì card hiện lại với nhãn \"Cập nhật mới\". Bộ lọc Cần làm / Đã xong / Đã ẩn / Mục khác; Xuất Markdown để dán chỗ khác.",
   },
 ];
 

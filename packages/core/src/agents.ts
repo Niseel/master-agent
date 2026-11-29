@@ -363,7 +363,8 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
         "CHỈ đọc các workspace này: không liệt kê hay đọc workspace, tài nguyên khác dù có quyền. " +
         "Liệt kê lỗi nổi bật trong khoảng thời gian được giao (source=azure, ref = \"<workspace>/<mã lỗi>-<operation ngắn, không dấu>\"): " +
         "request lỗi 4xx / 5xx (gom theo mã lỗi và operation, kèm số lần), exception lặp lại trong Log Analytics, và thao tác " +
-        "lỗi trong activity log. `hours` = số giờ của khoảng thời gian. " +
+        "lỗi trong activity log (ref = \"<workspace>/failed-<operation ngắn>\", ví dụ \"law-orders/failed-slotswap\"). " +
+        "`hours` = số giờ của khoảng thời gian. " +
         "Tool `monitor`: `command` là tên đầy đủ có tiền tố `monitor_`, tham số đặt trong `parameters`. Trình tự: " +
         "`monitor_workspace_list` {subscription} (mỗi subscription một lần) lấy resource group của workspace → " +
         "`monitor_table_list` {subscription, resource-group, workspace} xem bảng có dữ liệu → " +
