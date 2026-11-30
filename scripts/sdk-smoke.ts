@@ -9,7 +9,7 @@
 import { readerAgents } from "../packages/core/src/agents.ts";
 import { loadConfig } from "../packages/core/src/config.ts";
 import { MIN_SESSION_CREDITS, byokOptions, mcpAuth, newClient, sessionTools, waitForMcp } from "../packages/core/src/runtime/sdk.ts";
-import { decide } from "../packages/core/src/security.ts";
+import { decide, wireName } from "../packages/core/src/security.ts";
 
 try {
   process.loadEnvFile();
@@ -47,7 +47,7 @@ const session = await client.createSession({
   permissions: {
     onRequest: (req) => {
       if (req.kind !== "mcp") return { kind: "reject", feedback: "chỉ MCP" };
-      const { decision, reason } = decide(agent, `${req.serverName}-${req.toolName}`);
+      const { decision, reason } = decide(agent, wireName(req.serverName, req.toolName));
       return decision === "allow" ? { kind: "approve-once" } : { kind: "reject", feedback: reason };
     },
   },

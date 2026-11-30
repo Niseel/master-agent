@@ -3,6 +3,9 @@
  * the expiry time, `gh` only for its exit code.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import { gateProblem, type AgentSpec } from "./agents.ts";
 import type { HubConfig } from "./config.ts";
@@ -40,6 +43,17 @@ const firstLine = (e: unknown) => {
 const isMock = (a: AgentSpec) =>
   Object.values(a.mcpServers).some((s) => "args" in s && s.args?.some((x) => x.includes("mock-mcp")));
 
+/**
+ * Work IQ has no sign-in check without a model call. Work run 13: once its CLI is set up (EULA accepted), it keeps
+ * `~/.work-iq-cli/.workiq.json`. Only whether the file exists is read, never its content. [Work] consent and the
+ * account are still only known in a run.
+ */
+export function workiqState(home = homedir()): Pick<AuthStatus, "status" | "detail"> {
+  return existsSync(path.join(home, ".work-iq-cli", ".workiq.json"))
+    ? { status: "ok", detail: "Work IQ CLI đã thiết lập (~/.work-iq-cli/.workiq.json). Admin consent và tài khoản kiểm khi chạy" }
+    : { status: "unknown", detail: "Chưa thấy ~/.work-iq-cli/.workiq.json: bấm Đăng nhập (chấp nhận EULA) nếu lượt chạy báo lỗi Work IQ" };
+}
+
 /** Cheap checks, no AI Credits. Work IQ has no check without a model call: its EULA/consent errors show up in a run. */
 export async function checkAuth(agents: AgentSpec[], runtime: string): Promise<AuthStatus[]> {
   const token = (scope: string[], configDir?: string) =>
@@ -50,7 +64,7 @@ export async function checkAuth(agents: AgentSpec[], runtime: string): Promise<A
     github: () => exec("gh", ["auth", "status", "--hostname", "github.com"], { timeout: 30_000 }).then(() => ({ status: "ok", detail: "gh đã đăng nhập" })),
     ado: () => token(["--scope", "https://mcp.dev.azure.com/.default"], process.env.ADO_AZURE_CONFIG_DIR),
     azure: () => token([]),
-    workiq: async () => ({ status: "unknown", detail: "Kiểm khi chạy (EULA, admin consent)" }),
+    workiq: async () => workiqState(),
   };
   // One row per server: two agents may share one (board-reader and adorepo-reader both use `ado`).
   const seen = new Set<string>();
@@ -103,7 +117,7 @@ export async function checkGates(cfg: HubConfig, file: HubFile, secrets: SecretS
         }
         if (g.preset === "ado") return { ...base, ...(await token(["--scope", "https://mcp.dev.azure.com/.default"], g.account || process.env.ADO_AZURE_CONFIG_DIR)) };
         if (g.preset === "azure") return { ...base, ...(await token([], g.account)) };
-        return { ...base, status: "unknown", detail: "Kiểm khi chạy (đăng nhập Microsoft 365, EULA, admin consent)" };
+        return { ...base, ...workiqState() };
       } catch (e) {
         return { ...base, status: "error", detail: firstLine(e) };
       }

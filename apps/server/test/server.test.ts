@@ -158,11 +158,20 @@ test("checkAuth: missing CLI and missing config are clear errors, never a token"
     assert.match(by.azure.detail, /Chưa cấu hình AZURE_SUBSCRIPTION/);
     assert.equal(by.github.status, "error");
     assert.match(by.github.detail, /Chưa cài lệnh `gh`/);
-    assert.equal(by.workiq.status, "unknown");
+    assert.ok(["ok", "unknown"].includes(by.workiq.status), "Work IQ is never an error before a run");
   } finally {
     process.env.PATH = savedPath;
     process.env.AGENTHUB_RUNTIME = "mock";
   }
+});
+
+test("workiqState: ok once the Work IQ CLI file exists (only its presence is read)", async () => {
+  const { workiqState } = await import("@agenthub/core/auth");
+  const home = mkdtempSync(path.join(tmpdir(), "agenthub-home-"));
+  assert.equal(workiqState(home).status, "unknown");
+  mkdirSync(path.join(home, ".work-iq-cli"));
+  writeFileSync(path.join(home, ".work-iq-cli", ".workiq.json"), "{}");
+  assert.equal(workiqState(home).status, "ok");
 });
 
 test("server: run options are checked; card marks persist; the to-do list exports as Markdown", async () => {

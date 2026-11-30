@@ -26,7 +26,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { checkGates } from "@agenthub/core/auth";
 import { parseSignInLine, signInCommand, signOutCommand, type Command, type SignIn } from "@agenthub/core/login";
 import { DEFAULT_RULES, MIN_SESSION_CREDITS, WINDOW_LABEL, type AgentSpec, type Window } from "@agenthub/core/agents";
-import { agentKinds, buildAgents, defaultHubFile, effectiveConfig, gateConfig, GATE_KINDS, HubFile, importMcpJson, loadHubFile, saveHubFile } from "@agenthub/core/hub-config";
+import { agentKinds, buildAgents, defaultHubFile, effectiveConfig, envValues, gateConfig, GATE_KINDS, HubFile, importMcpJson, loadHubFile, saveHubFile } from "@agenthub/core/hub-config";
 import { keychain, resolveInputs, type SecretStore } from "@agenthub/core/secrets";
 import { listGateTools } from "@agenthub/core/tool-list";
 import { markRead } from "@agenthub/core/gate-client";
@@ -101,6 +101,7 @@ export class Hub {
       gateKinds: GATE_KINDS,
       defaultRules: DEFAULT_RULES,
       agentKinds: agentKinds(eff),
+      fromEnv: envValues(this.cfg),
       /** Which password inputs have a value in the keychain (the value itself never leaves the server). */
       secrets: Object.fromEntries(this.file.inputs.filter((i) => i.password).map((i) => [i.id, !!this.secrets.get(i.id)])),
     };

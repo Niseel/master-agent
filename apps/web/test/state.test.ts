@@ -77,3 +77,15 @@ test("sign-in chip: an unknown source turns ok after a successful call on it", (
   assert.equal(authState("unknown", derive(infos, ev), "workiq"), "ok");
   assert.equal(authState("error", derive(infos, ev), "workiq"), "error", "a checked state is kept");
 });
+
+test("windowFromText: the window a command names sets the combobox (Work run 13)", async () => {
+  const { windowFromText } = await import("../src/state.ts");
+  assert.equal(windowFromText("Check việc 7 ngày qua"), "7d");
+  assert.equal(windowFromText("việc tuần này"), "7d");
+  assert.equal(windowFromText("check việc 3 ngày"), "3d");
+  assert.equal(windowFromText("check việc 24 giờ qua"), "24h");
+  assert.equal(windowFromText("có gì từ hôm qua"), "24h");
+  assert.equal(windowFromText("check việc hôm nay"), "today");
+  assert.equal(windowFromText("check việc"), undefined);
+  assert.equal(windowFromText("PR 17 ngày"), undefined, "17 is not 7");
+});

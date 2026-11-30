@@ -7,7 +7,7 @@
 import type { MCPServerConfig } from "@microsoft/copilot-sdk";
 import type { BriefItem } from "./brief.ts";
 import type { HubConfig } from "./config.ts";
-import { audit, decideHubWrite, ITEM_ID } from "./security.ts";
+import { audit, decideHubWrite, ITEM_ID, wireName } from "./security.ts";
 
 export interface GateClient {
   listTools(): Promise<{ name: string; description?: string; inputSchema?: unknown }[]>;
@@ -15,14 +15,25 @@ export interface GateClient {
   close(): Promise<void>;
 }
 
-/** `allow`: the only calls the session may make (server-relative tool name + args); none when omitted. */
+/**
+ * `allow`: the only calls the session may make (server-relative tool name + args); none when omitted. Every call is
+ * audited (agent "hub"), and so is a call the runtime itself refuses (found at Work run 13: `get_schema` denied ×3,
+ * no audit line).
+ */
 export async function openGate(
   cfg: HubConfig,
   key: string,
   server: MCPServerConfig,
   opts: { mockPreset?: string; allow?: (tool: string, args: unknown) => boolean } = {},
 ): Promise<GateClient> {
-  const allow = opts.allow ?? (() => false);
+  const allowed = opts.allow ?? (() => false);
+  const log = (tool: string, args: unknown, ok: boolean, where = "") =>
+    audit(cfg.root, { agent: "hub", tool: wireName(key, tool), args, decision: ok ? "allow" : "deny", reason: `${where}${ok ? "Agent Hub gọi thẳng" : "Không được gọi tool này"}` });
+  const allow = (tool: string, args: unknown) => {
+    const ok = allowed(tool, args);
+    log(tool, args, ok);
+    return ok;
+  };
   if (cfg.runtime === "mock") {
     if (!opts.mockPreset) throw new Error("Runtime mock không kết nối cổng thật: chạy với AGENTHUB_RUNTIME=copilot để dùng cổng này");
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -42,7 +53,13 @@ export async function openGate(
   const { mcpAuth, newClient, waitForMcp } = await import("./runtime/sdk.ts");
   const client = newClient();
   await client.start();
+  // Hook and permission names may or may not carry the `<key>-` prefix (SDK 2.0.4): compare server-relative names.
   const own = (name: string) => (name.startsWith(`${key}-`) ? name.slice(key.length + 1) : name);
+  const recheck = (where: string, name: string, args: unknown) => {
+    const ok = allowed(own(name), args);
+    if (!ok) log(own(name), args, false, where);
+    return ok;
+  };
   try {
     const session = await client.createSession({
       clientName: "agent-hub",
@@ -54,11 +71,12 @@ export async function openGate(
       hooks: {
         handlers: {
           onPreToolUse: (h) =>
-            allow(own(h.toolName), h.toolArgs) ? { permissionDecision: "allow", permissionDecisionReason: "Agent Hub" } : { permissionDecision: "deny", permissionDecisionReason: "Không được gọi tool này" },
+            recheck("hook: ", h.toolName, h.toolArgs) ? { permissionDecision: "allow", permissionDecisionReason: "Agent Hub" } : { permissionDecision: "deny", permissionDecisionReason: "Không được gọi tool này" },
         },
       },
       permissions: {
-        onRequest: (req) => (req.kind === "mcp" && req.serverName === key && allow(req.toolName, req.args) ? { kind: "approve-once" } : { kind: "reject", feedback: "Không được gọi tool này" }),
+        onRequest: (req) =>
+          req.kind === "mcp" && req.serverName === key && recheck("permissions: ", req.toolName, req.args) ? { kind: "approve-once" } : { kind: "reject", feedback: "Không được gọi tool này" },
       },
     });
     await waitForMcp(session, [key], 90_000, 2000);
@@ -94,7 +112,7 @@ export function markReadArgs(i: Pick<BriefItem, "source" | "ref">): Record<strin
 
 const text = (content: unknown) => (Array.isArray(content) ? content.map((c) => (c as { text?: string }).text ?? "").join(" ") : String(content ?? "")).slice(0, 300);
 
-/** Mark `items` read through the Work IQ gate `key`. One result per item; every call is in the audit log. */
+/** Mark `items` read through the Work IQ gate `key`. One result per item; every call is in the audit log (openGate). */
 export async function markRead(cfg: HubConfig, key: string, server: MCPServerConfig, items: Pick<BriefItem, "source" | "ref">[], mockPreset?: string) {
   const out: { ref: string; ok: boolean; error?: string }[] = [];
   const calls = items.map((i) => ({ ref: `${i.source}:${i.ref}`, args: markReadArgs(i) }));
@@ -104,8 +122,6 @@ export async function markRead(cfg: HubConfig, key: string, server: MCPServerCon
   const gate = await openGate(cfg, key, server, { mockPreset, allow: (tool, args) => decideHubWrite(tool, args).decision === "allow" });
   try {
     for (const c of todo) {
-      const { decision, reason } = decideHubWrite("do_action", c.args);
-      audit(cfg.root, { agent: "hub", tool: `${key}-do_action`, args: c.args, decision, reason });
       try {
         const r = await gate.callTool("do_action", c.args!);
         out.push(r.isError ? { ref: c.ref, ok: false, error: text(r.content) } : { ref: c.ref, ok: true });

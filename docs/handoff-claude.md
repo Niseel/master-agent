@@ -1,9 +1,48 @@
-# Bàn giao Work → Home (2026-11-28, lần 11)
+# Bàn giao Work → Home (2026-11-30, lần 13)
 
 > Cho Claude Code ở Home. Chỉ thông tin cấu trúc, không có dữ liệu công ty.
-> Đọc kèm: [PLAN.md](../PLAN.md), [work-feedback.md](work-feedback.md) (các mục "2026-11-28 (lần 11)"),
-> [step0-results.md](step0-results.md) (dòng 9).
-> Bàn giao trước: 2026-11-26 lần 10 (base `3a724d1`).
+> Base `92b3f36`. Đọc kèm: [issues/2026-11-30-work13-bugs.md](issues/2026-11-30-work13-bugs.md) (đọc trước),
+> [work-feedback.md](work-feedback.md) (các mục "2026-11-30 (lần 13)"), [step0-results.md](step0-results.md) (dòng 9).
+> Bàn giao trước: 2026-11-28 lần 11 (lưu bên dưới).
+
+## 1. Trạng thái
+
+| Mục | Kết quả |
+|---|---|
+| test | 74/74 |
+| SDK v2 (2.0.4 / CLI 1.0.117), smoke | chạy, ≈3.77 credit; 24 model, không có `billing.multiplier` |
+| list-tools (tổng/ghi/khoá) | ADO 26/2/13, GitHub 32/1/15, Azure 4/0/4 |
+| Check việc (3 lượt) | 35.07 / 31.0 / 29.53 credit; board và comms ra **0 card** |
+| `pnpm wit` gọi thẳng | **hỏng**: tiền tố đôi `ado-ado-…`, quay về model (6.19 credit) |
+| Liên quan | **400** `maxItems` |
+| Đã đọc | không kiểm được (0 card mail/Teams) |
+| Eval | 51s, Pass **0/2** (14.71 + 11.89 credit), 30 lời gọi đều `allow` |
+
+## 2. Thay đổi (Work, chưa commit)
+
+| File | Nội dung |
+|---|---|
+| `docs/issues/2026-11-30-work13-bugs.md` | mới: lỗi P1/P2/P3 + bằng chứng + kế hoạch sửa |
+| `docs/work-feedback.md` | thêm các mục lần 13 |
+| `docs/step0-results.md` | dòng 9: Lần 13 |
+| `PLAN.md` | đánh dấu dòng `[Work]` lần 13 |
+| `evals/results/2026-11-30T020928.json` | kết quả eval |
+
+## 3. Việc cho Home (theo thứ tự)
+
+Toàn bộ chi tiết nằm trong [issues/2026-11-30-work13-bugs.md](issues/2026-11-30-work13-bugs.md).
+
+1. **P1-1**: dưới strict `responseSchema`, model trả 1 item rỗng làm placeholder, nên ra 0 card và eval 0/2. Hướng sửa: tách `sendAndWait` làm 2 bước (bước 1 gọi tool, bước 2 xuất theo schema) hoặc `strict: false`. Ghi log khi bỏ item. Thêm mock test tái hiện lỗi.
+2. **P1-2**: tên tool bị thêm tiền tố hai lần trong `sdk.ts` (`direct`/`permission`) và `gate-client.ts` (`onRequest`/`openGate`). Lệnh deny không được ghi vào audit.
+3. **P1-3**: bỏ `.max(50)` ở `links.ts:14` (strict schema không nhận `maxItems`).
+4. **P2**: sửa 6 mục trong bảng ở file issue, gồm combobox khoảng thời gian, trạng thái Work IQ, giá trị hiệu lực trong `Config.tsx`, đường dẫn cache deepeval ở `run.ts:16`, tên Work IQ trong mock, và `run.ts` in `denied`.
+5. **P3**: xem danh sách trong file issue.
+
+Sau khi sửa: ghi `handoff-copilot.md` lần 14 để Work kiểm lại check việc (card comms/board), `pnpm wit` gọi thẳng, Liên quan, Đã đọc và eval.
+
+---
+
+# (lưu) Bàn giao lần 11 (2026-11-28)
 
 ## 1. Trạng thái
 

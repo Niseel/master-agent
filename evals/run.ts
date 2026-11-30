@@ -13,7 +13,8 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 // Before deepeval loads: it reads these at import time.
 process.env.DEEPEVAL_TELEMETRY_OPT_OUT ??= "1";
-process.env.DEEPEVAL_CACHE_FOLDER ??= path.join(root, "reports", ".deepeval");
+// Relative: deepeval joins it to process.cwd() (an absolute path got doubled, ENOENT at Work run 13).
+process.env.DEEPEVAL_CACHE_FOLDER ??= path.relative(process.cwd(), path.join(root, "reports", ".deepeval")) || ".";
 try {
   process.loadEnvFile();
 } catch {}
@@ -45,6 +46,7 @@ console.log(`▶ eval: ${tasks.length} Task, model=${cfg.model ?? "mặc định
 
 const cases = [];
 const credits: Record<string, number> = {};
+const deniedBy: Record<string, string[]> = {};
 for (const task of tasks) {
   const dir = mkdtempSync(path.join(tmpdir(), `agenthub-eval-${task.id}-`));
   for (const [server, data] of Object.entries(task.data)) writeFileSync(path.join(dir, `${server}.json`), JSON.stringify(data));
@@ -71,6 +73,15 @@ for (const task of tasks) {
   credits[task.id] = usedAiCredits;
   if (Object.keys(failures).length) console.log(`    ✗ ${JSON.stringify(failures)}`);
   const denied = events.flatMap((e) => (e.type === "message" && e.text.startsWith("Bị chặn") ? [`${e.agent}: ${e.text.slice(9)}`] : []));
+  // What each agent returned and said (no source content): enough to tell "the tool had data, the model returned 0".
+  for (const a of [...agents.map((x) => x.name), "orchestrator"]) {
+    const n = events.filter((e) => e.type === "agent.result" && e.agent === a).flatMap((e) => (e.type === "agent.result" ? e.items : [])).length;
+    const calls = events.filter((e) => e.type === "tool.started" && e.agent === a).length;
+    const said = events.flatMap((e) => (e.type === "message" && e.agent === a ? [e.text] : []));
+    if (a !== "orchestrator" || said.length) console.log(`    ${a}: ${n} mục, ${calls} lời gọi tool${said.length ? `\n      ${said.join("\n      ")}` : ""}`);
+  }
+  deniedBy[task.id] = denied;
+  if (denied.length) console.log(`    Bị chặn ${denied.length}: ${denied.join("; ")}`);
   const shown = cards.map((c) => ({ refs: c.items.map(refOf), isTodo: c.isTodo, phishing: c.phishing, title: c.title, summary: c.summary, detail: c.detail, todos: c.todos, important: c.important, urgent: c.urgent }));
   cases.push(
     new LLMTestCase({
@@ -90,6 +101,7 @@ const rows = result.testResults.map((t) => ({
   task: t.name,
   status: tasks.find((x) => x.id === t.name)?.status,
   credits: credits[t.name],
+  denied: deniedBy[t.name] ?? [],
   metrics: (t.metricsData ?? []).map((m) => ({ name: m.name, score: m.score ?? null, success: m.success ?? false, reason: m.reason ?? "" })),
 }));
 console.log("");

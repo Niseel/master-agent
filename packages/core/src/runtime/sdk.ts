@@ -10,15 +10,16 @@ import {
   type PermissionRequestResult,
   type SessionHooks,
 } from "@microsoft/copilot-sdk";
-import { MIN_SESSION_CREDITS, windowPrompt, type AgentSpec } from "../agents.ts";
+import { MIN_SESSION_CREDITS, windowPrompt, windowStart, type AgentSpec } from "../agents.ts";
 export { MIN_SESSION_CREDITS };
 import { az } from "../auth.ts";
-import { AgentResult, dropEmpty, droppedText, type BriefItem } from "../brief.ts";
+import { AgentResult, dropEmpty, droppedText, parseItems, type BriefItem } from "../brief.ts";
+import { MAIL_READ_FAILED, MAIL_READ_OK, mailItems, mailMergeText, mailPrompt, mergeMail, messagesFrom, unreadMailUrl } from "../mail.ts";
 import { DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
 import { LINKER, LinkResult, linkPrompt } from "../links.ts";
-import { audit, decide, denyHint } from "../security.ts";
+import { audit, decide, denyHint, wireName } from "../security.ts";
 import { EventQueue, type AgentRuntime, type RunInput } from "./index.ts";
 
 type PreToolUseHookOutput = Exclude<Awaited<ReturnType<NonNullable<SessionHooks["onPreToolUse"]>>>, void>;
@@ -94,6 +95,15 @@ export async function waitForMcp(s: Pick<CopilotSession, "rpc">, names: string[]
 export const sessionTools = (a: Pick<AgentSpec, "readTools">) => (a.readTools === "*" ? ["mcp:*"] : a.readTools.map((t) => `mcp:${t}`));
 
 /**
+ * Second turn when the first answer had no `{ items }` JSON: same session (the tool results are in its history), now
+ * with the response schema. Work run 13: with the schema on the first turn the model called its tools, then answered
+ * one placeholder item.
+ */
+export const FORMAT_PROMPT =
+  "Viết lại kết quả vừa tìm được thành JSON đúng schema { items }: một item cho MỖI mục nguồn đã tìm thấy, giữ đủ nội dung " +
+  "(title, summary, detail, ref đúng như nguồn). Không gọi thêm tool. Không có mục nào thì { items: [] }.";
+
+/**
  * Real Copilot SDK runtime. Used for both:
  *  - "copilot": company Copilot license (logged-in `copilot` CLI user), real MCP servers.
  *  - "byok":    same code; model via ANTHROPIC_API_KEY if set (else personal Copilot login),
@@ -104,7 +114,11 @@ export class SdkRuntime implements AgentRuntime {
   private client: CopilotClient | null = null;
   private sessions = new Set<CopilotSession>();
 
-  constructor(private cfg: HubConfig) {}
+  /** `makeClient`: tests pass a fake client; nothing else does. */
+  constructor(
+    private cfg: HubConfig,
+    private makeClient: () => CopilotClient = newClient,
+  ) {}
 
   run(input: RunInput): AsyncIterable<HubEvent> {
     // What the "Liên quan" step needs once the agents are done.
@@ -118,7 +132,7 @@ export class SdkRuntime implements AgentRuntime {
     });
     void (async () => {
       try {
-        this.client ??= newClient();
+        this.client ??= this.makeClient();
         await this.client.start();
         const live = input.agents.filter((a) => !a.missingConfig).length || 1;
         // The runtime rejects execution.limits.maxAiCredits below MIN_SESSION_CREDITS.
@@ -157,23 +171,31 @@ export class SdkRuntime implements AgentRuntime {
       });
       this.sessions.add(session);
       const s = session;
+      let toolsOk = 0;
       s.on((ev) => {
         const h = mapSdkEvent(a.name, ev);
         if (h?.type === "usage" && !h.maxAiCredits) h.maxAiCredits = budget;
+        if (h?.type === "tool.completed" && h.ok) toolsOk++;
         if (h) q.push(h);
         // Budget hit: stop this agent. Never raise the limit automatically (PLAN §5.8).
         if (ev.type === "session_limits_exhausted.requested") void s.abort();
       });
       const stuck = await waitForMcp(s, Object.keys(a.mcpServers));
       if (stuck.length) q.push({ type: "message", agent: a.name, text: `MCP chưa kết nối sau 60s: ${stuck.join(", ")}` });
-      const prompt = [input.prompt, input.window ? windowPrompt(input.window, input.now ? new Date(input.now) : undefined) : "", a.task].filter(Boolean).join("\n\n");
+      const now = input.now ? new Date(input.now) : new Date();
+      const mail = input.window && a.prefetchMail ? await this.prefetchMail(s, a, windowStart(input.window, now), q) : null;
+      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", a.task, mail?.prompt ?? ""].filter(Boolean).join("\n\n");
       if (a.output === "workItem") {
         const item = (await this.directWorkItem(s, a, q)) ?? (await s.sendAndWait({ prompt }, WorkItem, this.cfg.timeoutMs));
         q.push({ type: "workitem.result", agent: a.name, item });
       } else {
-        const result = await s.sendAndWait({ prompt }, AgentResult, this.cfg.timeoutMs);
-        const { items, dropped } = dropEmpty(result.items);
-        if (dropped) q.push({ type: "message", agent: a.name, text: droppedText(dropped) });
+        const answer = await this.answer(s, a, prompt, q);
+        const merged = mail ? mergeMail(mail.items, answer) : null;
+        const note = merged && mailMergeText(merged.unjudged, merged.unknown);
+        if (note) q.push({ type: "message", agent: a.name, text: note });
+        const { items, dropped, sources } = dropEmpty(merged?.items ?? answer);
+        if (dropped) q.push({ type: "message", agent: a.name, text: droppedText(dropped, sources) });
+        if (!items.length && toolsOk) q.push({ type: "message", agent: a.name, text: `Model trả 0 mục dù ${toolsOk} lời gọi tool có kết quả` });
         q.push({ type: "agent.result", agent: a.name, items: await this.enrich(s, a, items, q) });
       }
       q.push({ type: "agent.completed", agent: a.name, durationMs: Date.now() - t0 });
@@ -185,6 +207,30 @@ export class SdkRuntime implements AgentRuntime {
         await session.disconnect().catch(() => {});
       }
     }
+  }
+
+  /**
+   * The reader's items. First turn without a schema (the model calls its tools and writes `{ items }` as text, read
+   * leniently); only if that text has no such JSON, a second turn with the strict schema (FORMAT_PROMPT).
+   */
+  private async answer(s: CopilotSession, a: AgentSpec, prompt: string, q: EventQueue<HubEvent>): Promise<BriefItem[]> {
+    const first = await s.sendAndWait({ prompt }, this.cfg.timeoutMs);
+    const parsed = parseItems(first?.data.content ?? "");
+    if (parsed) {
+      if (parsed.bad) q.push({ type: "message", agent: a.name, text: `Bỏ ${parsed.bad} mục sai định dạng` });
+      return parsed.items;
+    }
+    q.push({ type: "message", agent: a.name, text: "Câu trả lời chưa có JSON { items }: hỏi lại một lượt theo schema" });
+    return (await s.sendAndWait({ prompt: FORMAT_PROMPT }, AgentResult, this.cfg.timeoutMs)).items;
+  }
+
+  /** comms-reader: the window's unread mail, read directly (mail.ts). null = failed or denied: the model reads it. */
+  private async prefetchMail(s: CopilotSession, a: AgentSpec, start: Date, q: EventQueue<HubEvent>) {
+    const res = await this.direct(s, a, a.prefetchMail!, "fetch", { entityUrls: [unreadMailUrl(start)] }, q);
+    // A result with no mail list in it (an error text, an unknown shape) falls back to the model.
+    const messages = res ? messagesFrom(res) : null;
+    q.push({ type: "message", agent: a.name, text: messages ? MAIL_READ_OK(messages.length) : MAIL_READ_FAILED });
+    return messages ? { items: mailItems(messages), prompt: mailPrompt(messages) } : null;
   }
 
   /**
@@ -279,11 +325,13 @@ export class SdkRuntime implements AgentRuntime {
     return { permissionDecision: decision, permissionDecisionReason: reason + denyHint(a) };
   }
 
-  /** Second layer (permissions.onRequest): runtime permission prompts. Only MCP tools the gate allows pass. */
+  /** Second layer (permissions.onRequest): runtime permission prompts. Only MCP tools the gate allows pass. A deny is audited. */
   private permission(a: AgentSpec, req: PermissionRequest): PermissionRequestResult {
-    if (req.kind !== "mcp") return { kind: "reject", feedback: "Agent Hub chỉ cho phép tool MCP" };
-    const { decision, reason } = decide(a, `${req.serverName}-${req.toolName}`);
-    return decision === "allow" ? { kind: "approve-once" } : { kind: "reject", feedback: reason };
+    const tool = req.kind === "mcp" ? wireName(req.serverName, req.toolName) : `(${req.kind})`;
+    const { decision, reason } = req.kind === "mcp" ? decide(a, tool) : { decision: "deny" as const, reason: "Agent Hub chỉ cho phép tool MCP" };
+    if (decision === "allow") return { kind: "approve-once" };
+    audit(this.cfg.root, { agent: a.name, tool, args: req.kind === "mcp" ? req.args : undefined, decision, reason: `permissions: ${reason}` });
+    return { kind: "reject", feedback: reason };
   }
 
   async stop() {

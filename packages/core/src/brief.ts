@@ -58,12 +58,48 @@ export type AgentResult = z.infer<typeof AgentResult>;
 /** `<source>:<ref>`: the item's identity across runs and across sources. */
 export const refOf = (i: Pick<BriefItem, "source" | "ref">) => `${i.source}:${i.ref.trim()}`;
 
+/** Every field of an item but the ones a model must write: what a loose reply or a mail read in code starts from. */
+export const BLANK_ITEM: Omit<BriefItem, "source" | "ref" | "title"> = {
+  summary: "", detail: "", isTodo: false, important: false, urgent: false, from: null, reason: "", priority: null,
+  dueDate: null, todos: [], sameAs: [], related: [], phishing: false, images: [], link: null, timestamp: null,
+};
+
 /**
- * Found at Work run 9: a reader returned one item with empty title and summary instead of `items: []`.
- * Drop those (not a schema error: that would fail the whole agent).
+ * Items of a reply written as plain text (Work run 13: under the strict response schema the model answered one
+ * placeholder item, so the first turn now has no schema). The JSON object in the text, bare or in a ``` block; a
+ * missing field gets its blank value, an item still wrong for the schema is counted in `bad`.
+ * null = no `{ items: [...] }` in the text, or only wrong items: ask again with the schema.
+ */
+export function parseItems(text: string): { items: BriefItem[]; bad: number } | null {
+  const raw = (() => {
+    try {
+      return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { items?: unknown };
+    } catch {
+      return null;
+    }
+  })();
+  if (!raw || !Array.isArray(raw.items)) return null;
+  const parsed = raw.items.map((x) => BriefItem.safeParse(x && typeof x === "object" ? { ...BLANK_ITEM, ...x } : x));
+  const items = parsed.flatMap((r) => (r.success ? [r.data] : []));
+  const bad = parsed.length - items.length;
+  return bad && !items.length ? null : { items, bad };
+}
+
+/**
+ * Found at Work runs 9, 10, 13: a reader returned one item with empty title and summary instead of `items: []`.
+ * Drop those (not a schema error: that would fail the whole agent). One that still names its source item (`ref`) is
+ * kept, titled from its detail or its ref, so a real mail is never lost because the model left the text out.
  */
 export function dropEmpty(items: BriefItem[]) {
-  const kept = items.filter((i) => i.title.trim() || i.summary.trim());
-  return { items: kept, dropped: items.length - kept.length };
+  const kept: BriefItem[] = [];
+  const dropped: BriefItem[] = [];
+  for (const i of items) {
+    if (i.title.trim() || i.summary.trim()) kept.push(i);
+    else if (i.ref.trim()) kept.push({ ...i, title: i.detail.trim().split(/\r?\n/)[0].slice(0, 120) || `${i.source}:${i.ref.trim()}` });
+    else dropped.push(i);
+  }
+  return { items: kept, dropped: dropped.length, sources: [...new Set(dropped.map((i) => i.source))] };
 }
-export const droppedText = (n: number) => `Bỏ ${n} mục rỗng (không có tiêu đề và tóm tắt)`;
+/** Which sources the dropped items said they came from: enough to tell an agent's placeholder, no content. */
+export const droppedText = (n: number, sources: string[] = []) =>
+  `Bỏ ${n} mục rỗng (không có tiêu đề, tóm tắt và ref)${sources.length ? `: nguồn ${sources.join(", ")}` : ""}`;

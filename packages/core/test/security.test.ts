@@ -31,6 +31,11 @@ test("reader: write tools are always denied", () => {
 test("reader: read tools of own server are allowed", () => {
   assert.equal(decide(reader, "workiq-mail_list_unread").decision, "allow");
   assert.equal(looksLikeWrite("github-list_workflow_runs"), false);
+  // Reads named like writes, checked at Work (run 13): tickable. Not run_secret_scanning (sends content out).
+  assert.equal(looksLikeWrite("ado-pipelines_run"), false);
+  assert.equal(looksLikeWrite("testplan_test_run"), false);
+  assert.equal(looksLikeWrite("github-run_secret_scanning"), true);
+  assert.equal(looksLikeWrite("ado-pipelines_run_pipeline"), true, "only the exact names");
 });
 
 test("reader: tools of another server are denied", () => {

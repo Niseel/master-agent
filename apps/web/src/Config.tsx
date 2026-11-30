@@ -157,13 +157,22 @@ export function GateForm({ name, config, runtime, onSave }: { name: string; conf
         Mô tả ngắn
         <input value={draft.description ?? ""} placeholder={kind?.description} maxLength={300} onChange={(e) => setDraft({ ...draft, description: e.target.value || undefined })} />
       </label>
-      {kind?.fields.map((f) => (
-        <label key={f.key}>
-          {f.label}
-          <input value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
-          <Help f={f} />
-        </label>
-      ))}
+      {kind?.fields.map((f) => {
+        const env = config.fromEnv?.[f.key];
+        const empty = !values[f.key]?.trim();
+        return (
+          <label key={f.key}>
+            {f.label}
+            <input value={values[f.key] ?? ""} placeholder={env ?? f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} />
+            {env && (
+              <span className="muted env-value">
+                {empty ? `Đang dùng giá trị trong .env: ${env}` : `Giá trị ở đây được dùng thay cho .env (${env})`}
+              </span>
+            )}
+            <Help f={f} />
+          </label>
+        );
+      })}
       {kind?.signIn === "microsoft" && (
         <label>
           Hồ sơ đăng nhập riêng (tuỳ chọn)

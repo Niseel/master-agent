@@ -229,7 +229,10 @@ Judge chọn bằng `AGENTHUB_JUDGE` (`evals/judge.ts`): `copilot[:model]` (mặ
        - Azure: chỉ 4xx / 5xx trong workspace được chỉ định.
      - Card ADO được làm giàu: board-reader gọi thẳng `wit_work_item` `get_batch` lấy Priority, hạn, trạng thái,
        sprint, point. Work item Done / Closed không thành việc. Gọi thẳng lỗi thì giữ kết quả của model (không tốn thêm credit).
-   - Chưa: "code lấy dữ liệu, model phán đoán" (chờ Work xác nhận gọi thẳng tool).
+   - "Code lấy dữ liệu, model phán đoán" — bắt đầu 2026-11-30 với mail: comms-reader đọc thẳng mail chưa đọc bằng Work IQ
+     `fetch` (`mail.ts`), model chỉ chấm việc / Eisenhower / todo; mail model bỏ sót vẫn có card. Teams và board chưa.
+     Lý do: Work lần 13 thấy model trả 1 item rỗng dù tool có mail, nên mất card. Lượt đầu của agent cũng bỏ schema
+     (đọc JSON trong chữ), chỉ hỏi lại theo schema khi cần.
 3. **Quản lý cổng / agent** — **xong ở Home 2026-11-28** (`mock`):
    - `agenthub.local.json` (gitignore) cùng dạng mcp.json; không có file = cấu hình có sẵn + `.env` như cũ (`hub-config.ts`);
    - sơ đồ vẽ từ cấu hình, nhãn Agent / MCP + mô tả; nối dây agent → cổng, Delete để gỡ;

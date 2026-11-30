@@ -121,6 +121,21 @@ export function effectiveConfig(cfg: HubConfig, file: HubFile): HubConfig {
   };
 }
 
+/**
+ * Preset field values from .env / agenthub.config.ts, for the gate form: an empty field there still runs with these
+ * (effectiveConfig). Work run 13: the form showed only the file, so a value set in .env looked unset. Non-secret only.
+ */
+export function envValues(cfg: HubConfig): Record<string, string> {
+  const v: Record<string, string> = {
+    "ado.org": cfg.ado.org,
+    "ado.project": cfg.ado.project,
+    "github.repos": cfg.github.repos.join(", "),
+    "azure.subscriptions": cfg.azure.subscriptions.join(", "),
+    "azure.workspaces": cfg.azure.workspaces.join(", "),
+  };
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x));
+}
+
 /** Server config of one gate, or a reason it cannot run. */
 export function gateConfig(cfg: HubConfig, key: string, g: Gate): { server?: MCPServerConfig; problem?: string } {
   if (g.preset) {
@@ -188,6 +203,7 @@ export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
         model: e.model ?? base?.model,
         // Enrich through this agent's own ADO gate (its key may not be "ado").
         enrichWorkItems: base?.enrichWorkItems ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
+        prefetchMail: base?.prefetchMail ? e.servers.find((k) => file.servers[k]?.preset === "workiq") : undefined,
         missingConfig: [...new Set([...problems, ...(base?.missingConfig ? [base.missingConfig] : [])])].join("; ") || undefined,
       } satisfies AgentSpec;
     });

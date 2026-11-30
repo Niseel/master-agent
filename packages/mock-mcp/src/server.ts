@@ -48,11 +48,40 @@ if (kind === "workiq") {
     { description: "Ask Microsoft 365 Copilot about emails, meetings, Teams", inputSchema: { question: z.string(), agentId: z.string().optional() }, annotations: readOnly },
     async () => json({ answer: "Kết quả tìm được (mock):", items: all() }),
   );
+  // Graph message shape (Work run 13: comms-reader fetched `/me/messages?$filter=isRead eq false and receivedDateTime ge …
+  // &$select=id,subject,from,receivedDateTime,bodyPreview,webLink,toRecipients,ccRecipients&$top=50` and got `value`).
+  type Mail = { id: string; from: string; to?: string; cc?: string; subject: string; receivedAt: string; body: string; webLink?: string; isRead?: boolean };
+  const address = (s?: string) => {
+    const m = s?.match(/^(.*?)\s*<([^>]+)>$/);
+    return { emailAddress: m ? { name: m[1], address: m[2] } : { name: s ?? "" } };
+  };
+  const graphMail = (m: Mail) => ({
+    id: m.id,
+    subject: m.subject,
+    from: address(m.from),
+    toRecipients: m.to ? m.to.split(/;\s*/).map(address) : [],
+    ccRecipients: m.cc ? m.cc.split(/;\s*/).map(address) : [],
+    receivedDateTime: m.receivedAt,
+    bodyPreview: m.body.slice(0, 255),
+    webLink: m.webLink,
+    isRead: m.isRead ?? false,
+  });
+  /** `/me/messages?$filter=…`: only the two conditions seen at Work are applied. ponytail: no $top / paging. */
+  const messageList = (p: string) => {
+    const [base, query = ""] = p.split("?");
+    if (base !== "/me/messages") return null;
+    const filter = new URLSearchParams(query).get("$filter") ?? "";
+    const since = filter.match(/receivedDateTime ge (\S+)/i)?.[1];
+    const unread = /isRead eq false/i.test(filter);
+    const mail = (data.mail as Mail[]).filter((m) => (!unread || !m.isRead) && (!since || Date.parse(m.receivedAt) >= Date.parse(since)));
+    return { path: p, value: mail.map(graphMail) };
+  };
   server.registerTool(
     "fetch",
-    // Real param (Work, 2026-11-25): `entityUrls`, relative Graph-style paths.
+    // Real param (Work, 2026-11-25): `entityUrls`, relative Graph-style paths. Real result: "a JSON array with a result per
+    // path"; ponytail: the wrapper of one result is guessed ({ path, value } for a list).
     { description: "Fetch one or more WorkIQ entities by path", inputSchema: { entityUrls: z.array(z.string()) }, annotations: readOnly },
-    async ({ entityUrls }) => json(entityUrls.map((p) => entities[p] ?? { path: p, error: "not found" })),
+    async ({ entityUrls }) => json(entityUrls.map((p) => messageList(p) ?? entities[p] ?? { path: p, error: "not found" })),
   );
   server.registerTool(
     "search_paths",

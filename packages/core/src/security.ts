@@ -19,7 +19,22 @@ const segments = (name: string) =>
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
-export const looksLikeWrite = (tool: string) => segments(tool).some((s) => WRITE_WORDS.has(s));
+/**
+ * Reads whose names look like writes ("run"), checked at Work from their descriptions (docs/mcp-tools.md, work-feedback
+ * run 13): only made tickable on the gate form, never added to a default allowlist. `run_secret_scanning` stays locked:
+ * it sends content out to be scanned.
+ */
+const KNOWN_READS = ["pipelines_run", "testplan_test_run"];
+
+export const looksLikeWrite = (tool: string) =>
+  !KNOWN_READS.some((r) => tool === r || tool.endsWith(`-${r}`)) && segments(tool).some((s) => WRITE_WORDS.has(s));
+
+/**
+ * Runtime name `<server>-<tool>` of an MCP tool. Found at Work run 13 (SDK 2.0.4): a permission request for a call the
+ * runtime made itself (`rpc.mcp.callTool`) already carries `<server>-<tool>` as `toolName`, so adding the prefix again
+ * gave `ado-ado-wit_work_item`, which the gate denied.
+ */
+export const wireName = (server: string, tool: string) => (tool.startsWith(`${server}-`) ? tool : `${server}-${tool}`);
 
 /**
  * The tool gate. `tool` is the runtime name `<server-key>-<tool>`. Agents only read: allow their own servers' listed

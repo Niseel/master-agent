@@ -6,7 +6,7 @@ import { RULE_KEYS } from "@agenthub/core/cards";
 import { Cards } from "./Cards.tsx";
 import { AgentForm, Catalog, GateForm, RulesForm } from "./Config.tsx";
 import { Graph, SERVER_LABEL, STATUS_LABEL, type Selection } from "./Graph.tsx";
-import { addToConfig, authState, derive, type Call, type CatalogItem, type Snapshot, type View } from "./state.ts";
+import { addToConfig, authState, derive, windowFromText, type Call, type CatalogItem, type Snapshot, type View } from "./state.ts";
 
 /** Node titles: the user's name for it, else the preset's. */
 function nodeLabels(snap: Snapshot) {
@@ -90,6 +90,21 @@ export function App() {
 
   const view = useMemo(() => (snap ? derive(snap.agents, snap.events) : null), [snap]);
   const running = snap?.status === "running";
+  // Work run 13: "Token còn hạn tới …" stayed after that time. Check again after each run and when the tab comes back
+  // (at most once a minute); `az` refreshes the token on each check.
+  useEffect(() => {
+    if (snap?.status === "done" || snap?.status === "stopped") void checkAuth();
+  }, [snap?.status, checkAuth]);
+  useEffect(() => {
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < 60_000) return;
+      last = Date.now();
+      void checkAuth();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [checkAuth]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
@@ -132,6 +147,13 @@ export function App() {
 
   const credits = view.usedAiCredits;
   const pct = Math.min(100, (credits / snap.maxAiCredits) * 100);
+  const perAgent = [
+    ...snap.agents.map((a) => ({ label: a.displayName, credits: view.agents[a.name]?.credits ?? 0 })),
+    { label: "Orchestrator", credits: view.orchestratorCredits },
+  ].filter((p) => p.credits > 0);
+  // The run total can exceed what the agents reported one by one.
+  const rest = credits - perAgent.reduce((n, p) => n + p.credits, 0);
+  if (rest > 0.005) perAgent.push({ label: "Chưa rõ agent", credits: rest });
 
   return (
     <div className="app">
@@ -148,7 +170,11 @@ export function App() {
           <input
             aria-label="Lệnh"
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              const w = windowFromText(e.target.value);
+              if (w && w !== timeWindow) setTimeWindow(w);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
             }}
@@ -197,9 +223,12 @@ export function App() {
         <span className={`chip runtime ${snap.runtime}`} title="AGENTHUB_RUNTIME" data-tour="runtime">
           {snap.runtime}
         </span>
-        <div className="credits" data-tour="credits" title="AI Credits đã dùng / ngân sách (AGENTHUB_MAX_AI_CREDITS)">
-          <div className="meter">
-            <div className={`fill${pct > 85 ? " hot" : ""}`} style={{ width: `${pct}%` }} />
+        <div className="credits" data-tour="credits" title={`AI Credits đã dùng / ngân sách (AGENTHUB_MAX_AI_CREDITS)\n${perAgent.map((p) => `${p.label}: ${p.credits.toFixed(2)}`).join("\n")}`}>
+          {/* One segment per agent (Work run 13: the bar did not say who used what); the tooltip lists the numbers. */}
+          <div className={`meter${pct > 85 ? " hot" : ""}`}>
+            {perAgent.map((p, n) => (
+              <div key={p.label} className={`fill seg${n % 4}`} style={{ width: `${(p.credits / snap.maxAiCredits) * 100}%` }} />
+            ))}
           </div>
           <span>
             {credits.toFixed(1)} / {snap.maxAiCredits} credits

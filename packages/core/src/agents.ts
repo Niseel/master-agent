@@ -37,6 +37,8 @@ export interface AgentSpec {
   directRead?: { server: string; tool: string; args: Record<string, unknown> };
   /** Gate key of an ADO server: after the model's answer, read its work items directly to fill their fields (wit.ts). */
   enrichWorkItems?: string;
+  /** Gate key of a Work IQ server: before the model turn, read the window's unread mail directly (mail.ts). */
+  prefetchMail?: string;
   model?: string;
   /** Set when config is missing; the runtime reports the agent as failed without starting it. */
   missingConfig?: string;
@@ -146,7 +148,9 @@ const ROLE = {
   github:
     "Bạn là agent đọc GitHub: pull request, review, pipeline. Chỉ gọi đúng tên tool có trong danh sách tool của bạn, " +
     "không tự đặt tên tool. Workflow run (pipeline) = tool `actions_list` với `method: \"list_workflow_runs\"`: " +
-    "KHÔNG có tool `list_workflow_runs` hay `list_workflow_runs_placeholder`.",
+    "KHÔNG có tool `list_workflow_runs` hay `list_workflow_runs_placeholder`. " +
+    // Work run 13: a guessed `github-list` call to look for a file. Brief work needs no repo file.
+    "KHÔNG có tool `list`: việc này không cần đọc file trong repo; nếu thật cần, `get_file_contents` với path thư mục trả danh sách file, không đoán đường dẫn.",
   cloud: "Bạn là agent đọc log Azure Monitor (Log Analytics và activity log).",
 };
 
@@ -295,6 +299,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
         "ref = id của mail / tin nhắn mà tool trả về.",
       mcpServers: { workiq: gateServer("workiq", cfg) },
       readTools: WORKIQ_READ,
+      prefetchMail: "workiq",
     },
     {
       name: "board-reader",

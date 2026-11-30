@@ -70,6 +70,8 @@ export interface ConfigView {
   defaultRules: { important: string; urgent: string };
   /** Password inputs: whether the keychain has a value. */
   secrets: Record<string, boolean>;
+  /** Field values from .env / agenthub.config.ts: used while the form's field is empty. */
+  fromEnv: Record<string, string>;
 }
 
 /** A catalog item, dragged onto the graph or added with its button. */
@@ -273,4 +275,17 @@ export function authState(status: "ok" | "error" | "mock" | "unknown", view: Vie
   const srv = view.servers[source];
   const okCall = Object.values(view.agents).some((a) => a.calls.some((c) => c.server === source && c.ok));
   return okCall && srv?.status !== "needs-action" ? "ok" : status;
+}
+
+/**
+ * The time window a command names ("check việc 7 ngày qua"), or undefined. Work run 13: the typed "7 ngày" did nothing,
+ * only the combobox counted; now typing it sets the combobox (which the user can still change).
+ */
+export function windowFromText(text: string): "today" | "24h" | "3d" | "7d" | undefined {
+  const t = text.toLowerCase();
+  if (/\b(7|bảy)\s*ngày|\b1\s*tuần|tuần\s*(qua|này|rồi)/.test(t)) return "7d";
+  if (/\b(3|ba)\s*ngày/.test(t)) return "3d";
+  if (/\b24\s*(giờ|h\b)|\b1\s*ngày|hôm\s*qua/.test(t)) return "24h";
+  if (/hôm\s*nay|\btoday\b/.test(t)) return "today";
+  return undefined;
 }

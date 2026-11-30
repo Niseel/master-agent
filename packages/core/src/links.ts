@@ -10,9 +10,11 @@ import { refOf, type BriefItem } from "./brief.ts";
 /** Who runs the step in events (usage, message): the Orchestrator node of the graph. */
 export const LINKER = "orchestrator";
 
+// No `.max()`: it becomes `maxItems`, which strict structured output rejects (400 at Work run 13). Capped in applyLinks.
 export const LinkResult = z.object({
-  links: z.array(z.object({ a: z.string().describe("ref của mục thứ nhất"), b: z.string().describe("ref của mục thứ hai") })).max(50),
+  links: z.array(z.object({ a: z.string().describe("ref của mục thứ nhất"), b: z.string().describe("ref của mục thứ hai") })),
 });
+export const MAX_LINKS = 50;
 
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s).replace(/\s+/g, " ");
 
@@ -42,7 +44,7 @@ export function applyLinks(itemsBy: Record<string, BriefItem[]>, pairs: { a: str
   for (const [agent, items] of Object.entries(itemsBy)) for (const i of items) if (!i.phishing) owner.set(refOf(i), agent);
   const extra = new Map<string, Set<string>>();
   const add = (from: string, to: string) => extra.set(from, (extra.get(from) ?? new Set()).add(to));
-  for (const { a, b } of pairs) {
+  for (const { a, b } of pairs.slice(0, MAX_LINKS)) {
     const [x, y] = [a.trim(), b.trim()];
     if (!owner.has(x) || !owner.has(y) || owner.get(x) === owner.get(y)) continue;
     add(x, y);

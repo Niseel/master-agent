@@ -725,3 +725,74 @@ Mẫu mỗi mục:
 
 ## 2026-11-28 (lần 11) — tổng credit
 - Thấy: thanh credit **44.3/120**: check việc 26.53 + Soạn ≈2.6 + QA ≈9.9 + Lấy tiêu chí ≈5.3. Mỗi việc dưới trần 30.
+
+## 2026-11-30 (lần 13) — comms-reader: 0 card mail/Teams dù có mục chưa đọc (Home xử lý sau)
+- Thấy: lượt 1 (24 giờ qua): Mục khác 1 (Outlook, "Mail/Teams chưa đọc khác (1)"). Lượt 2 và 3, sau khi người dùng tự
+  đánh dấu chưa đọc nhiều mail và tin Teams: **0 card Outlook/Teams** ở cả Cần làm và Mục khác.
+  `reports/brief-<ngày>.json` lượt 3 chỉ có item nguồn `azure` (1) và `github` (1).
+- Thấy: node Outlook + Teams lượt 3, tab Chi tiết: Xong, 45.7s, 4.10 AI Credits, **Mục 0**. Tool `workiq-fetch` ✓ (0.8s),
+  `workiq-ask` ✓ (17.6s). Thông báo: **"Bỏ 1 mục rỗng (không có tiêu đề và tóm tắt)"**. Tức là model trả đúng 1 item với
+  `title` và `summary` rỗng, `dropEmpty` (`packages/core/src/brief.ts` dòng ~62) bỏ nó, agent còn 0 mục. Lần 10 cũng có
+  đúng dòng này.
+- Thấy: audit comms-reader lượt 3 (2 dòng, đều `allow`):
+  - `workiq-fetch` [`entityUrls`]: `/me/messages?$filter=isRead eq false and receivedDateTime ge <now-24h>&$select=id,subject,from,receivedDateTime,bodyPreview,webLink,toRecipients,ccRecipients&$top=50`.
+  - `workiq-ask` [`question`] (Teams).
+- Thấy (kiểm tay ngoài app, cùng tài khoản Work IQ, 0 dữ liệu chép ra): cùng URL fetch trên trả `value` có **1** mail;
+  hộp thư có nhiều mail chưa đọc cũ hơn 24h; Teams có tin chưa đọc nằm trong cửa sổ 24h. Dữ liệu có, app làm rơi.
+- Thấy: lệnh gõ "Check việc 7 ngày qua" nhưng combobox Khoảng thời gian vẫn "24 giờ qua": audit vẫn lọc `now-24h`.
+  Khoảng thời gian chỉ lấy từ combobox (`apps/web/src/App.tsx` dòng ~105), chữ trong lệnh không đổi khoảng. Không phải
+  lỗi, nhưng dễ nhầm.
+- Thấy: vì không còn card mail/Teams nào, **§2b.3 (Đã đọc) không kiểm được** ở lượt 2–3.
+- Mock đang giả định: comms-reader trả đủ item có tiêu đề cho mỗi mail/Teams chưa đọc mà tool trả về.
+- Đề xuất (Home xử lý sau):
+  1. Đọc mail chưa đọc bằng code như `wit`/board enrich: runtime gọi thẳng `workiq-fetch` với URL trên (khoảng từ
+     `windowStart`), dựng sẵn item từ `value[]` (`ref` = `id`, `title` = `subject`, `from`, `timestamp` =
+     `receivedDateTime`, `link` = `webLink`, `detail` = `bodyPreview`); model chỉ chấm `isTodo`/`important`/`urgent`/
+     `todos`. Mail chưa đọc không thể mất vì model.
+  2. Không bỏ im lặng: item rỗng mà có `ref` thì giữ và điền `title` từ `ref`/`detail`, hoặc ghi vào Thông báo
+     `source` + có `ref` không (không chép nội dung) để biết model đã trả gì.
+  3. Tab Chi tiết hiện số phần tử mỗi kết quả tool (ví dụ `fetch: value 1`), để thấy ngay "tool có dữ liệu, model trả 0".
+  4. Mock: kịch bản comms trả 1 item rỗng trong khi `fetch` có 1 mail; test mong đợi vẫn có card mail.
+  5. Tuỳ chọn: lệnh có "7 ngày"/"3 ngày"/"hôm nay" thì tự chọn combobox, hoặc hiện khoảng đang dùng cạnh nút Chạy.
+
+## 2026-11-30 (lần 13) — kiểm M1 với dịch vụ thật
+
+- Thấy: cài đặt và test xanh (`test` 74/74). `list-tools` cho kết quả (tổng/ghi/khoá): ADO 26/2/13, GitHub 32/1/15, Azure 4/0/4.
+- Thấy: check việc chạy 3 lượt:
+
+  | Lượt | AI Credits |
+  |---|---|
+  | 1 | 35.07 |
+  | 2 | 31.0 |
+  | 3 | 29.53 |
+
+  Chi tiết từng agent ở lượt 3:
+
+  | Agent | Thời gian | AI Credits | Số mục |
+  |---|---|---|---|
+  | board | 17.8s | 3.97 | 0 |
+  | GitHub | 28.0s | 8.12 | 1 |
+  | Azure | 54.9s | 5.94 | 1 |
+  | comms | 45.7s | 4.10 | 0 |
+
+- Thấy: lượt 3 board-reader có "Bỏ 1 mục rỗng", cùng kiểu lỗi với comms (xem mục trên).
+- Thấy: eval (`pnpm eval`, byok + mock) chạy 51s, exit 1, cả 2 Task đều 0 card:
+
+  | Task | AI Credits | Nhận đúng việc |
+  |---|---|---|
+  | `dev-incident-1` | 14.71 | 0.21 |
+  | `dev-morning-1` | 11.89 | 0.16 |
+
+  Kết quả lưu ở `evals/results/2026-11-30T020928.json`. Log `assistant.message` thô cho thấy model gọi 5 tool, tất cả `ok`, rồi lượt cuối trả 1 item rỗng đúng schema → `dropEmpty`. Chi tiết và kế hoạch sửa: [issues/2026-11-30-work13-bugs.md](issues/2026-11-30-work13-bugs.md) P1-1.
+- Thấy: `evals/run.ts:16` đặt `DEEPEVAL_CACHE_FOLDER` bằng đường dẫn tuyệt đối, bị ghép đôi và gây ENOENT. Eval không in `denied`.
+
+## 2026-11-30 (lần 13) — §2a SDK v2
+
+- Thấy: `smoke --tools` 0 credit; `smoke` ≈3.77 credit. Có 24 model, không model nào có `billing.multiplier`.
+- Thấy: `pnpm wit` tốn 6.19 credit. Gọi thẳng `rpc.mcp.callTool` thất bại vì tên tool bị thêm tiền tố hai lần (`ado-ado-wit_work_item`) và bị `deny`, nên quay về dùng model. Chỗ sửa: `sdk.ts` `direct()` / `permission()`, `gate-client.ts` `onRequest` / `openGate`.
+- Thấy: `get_schema` bị deny ×3 nhưng không có dòng audit.
+
+## 2026-11-30 (lần 13) — §2b Liên quan + Đã đọc
+
+- Thấy: bước "Liên quan" trả 400. `links.ts:14` `.max(50)` sinh `maxItems`, strict schema không nhận.
+- Thấy: không kiểm được "Đã đọc" vì không có card mail/Teams nào. Shape PATCH `do_action` vẫn đang đoán (`do_action` không có `inputSchema`).

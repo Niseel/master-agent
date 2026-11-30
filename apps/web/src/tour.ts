@@ -19,11 +19,11 @@ export const TOUR: Step[] = [
   {
     el: "window",
     title: "Khoảng thời gian",
-    text: "Mail, Teams, PR, build và log: chỉ lấy mục trong khoảng này. Work item giao cho bạn ở sprint hiện tại và việc tồn từ sprint trước luôn được lấy đủ.",
+    text: "Mail, Teams, PR, build và log: chỉ lấy mục trong khoảng này. Gõ \"7 ngày\", \"3 ngày\", \"hôm nay\" trong lệnh thì ô này tự đổi theo. Work item giao cho bạn ở sprint hiện tại và việc tồn từ sprint trước luôn được lấy đủ.",
   },
   { el: "agents", title: "Agent và trần credit", text: "Bỏ chọn agent không cần chạy lần này. Trần credit là mức tối đa, không phải số tiêu; mỗi agent cần tối thiểu 30." },
   { el: "runtime", title: "Runtime", text: "mock: phát lại kịch bản trong fixtures/, không tốn credit. copilot: chạy thật qua Copilot SDK." },
-  { el: "credits", title: "AI Credits", text: "Credit đã dùng trong lượt so với trần. Hết trần thì agent dừng, không tự tăng." },
+  { el: "credits", title: "AI Credits", text: "Credit đã dùng trong lượt so với trần, mỗi đoạn của thanh là một agent (rê chuột để xem số). Hết trần thì agent dừng, không tự tăng." },
   { el: "auth", title: "Đăng nhập cổng", text: "Mỗi chip là một cổng MCP. Xanh: đã đăng nhập hoặc đã gọi tool thành công. Bấm để mở tab Đăng nhập." },
   {
     el: "graph",
@@ -59,7 +59,7 @@ export const TOUR: Step[] = [
   {
     el: "report",
     title: "Mail và Teams chưa đọc",
-    text: "Mọi mục chưa đọc đều hiện. Mục không phải việc nằm trong \"Mail / Teams chưa đọc khác\": Đã xem, Luôn quan trọng, Bỏ qua người gửi (lưu vào quy tắc chung). Mail nghi lừa đảo hiện ở dải đỏ, không bao giờ thành việc.",
+    text: "Mọi mục chưa đọc đều hiện: mail chưa đọc được Agent Hub đọc thẳng từ Outlook, model chỉ chấm việc nên không mail nào bị sót. Mục không phải việc nằm trong \"Mail / Teams chưa đọc khác\": Đã xem, Luôn quan trọng, Bỏ qua người gửi (lưu vào quy tắc chung). Mail nghi lừa đảo hiện ở dải đỏ, không bao giờ thành việc.",
   },
   {
     el: "report",

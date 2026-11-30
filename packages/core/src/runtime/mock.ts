@@ -6,6 +6,7 @@ import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
 import type { HubEvent } from "../events.ts";
 import { LINKER } from "../links.ts";
+import { MAIL_READ_OK, mailItems, mailMergeText, mergeMail, unreadMailUrl } from "../mail.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
 import { DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
@@ -92,10 +93,32 @@ export class MockRuntime implements AgentRuntime {
           yield { type: "agent.failed", agent: ev.agent, error: `Kết quả sai schema: ${z.prettifyError(parsed.error).replaceAll("\n", "; ")}` };
           continue;
         }
-        const { items, dropped } = dropEmpty(parsed.data.items);
-        if (dropped) yield { type: "message", agent: ev.agent, text: droppedText(dropped) };
-        // Like sdk.ts: the board agent's work items, read directly. The mock reads the ADO fixture the mock MCP serves.
         const agent = byName.get(ev.agent)!;
+        // Like sdk.ts: comms-reader's unread mail, read directly. The mock reads the Work IQ fixture; its dates are
+        // fixed, so the window is not applied here (packages/mock-mcp applies it in byok / eval).
+        let answer = parsed.data.items;
+        const mail = agent.prefetchMail ? this.fixture("workiq") : null;
+        if (mail) {
+          const server = agent.prefetchMail!;
+          const args = { entityUrls: [unreadMailUrl(new Date())] };
+          const { decision, reason } = decide(agent, `${server}-fetch`);
+          audit(this.cfg.root, { agent: agent.name, tool: `${server}-fetch`, args, decision, reason });
+          if (decision === "allow") {
+            type Mail = { id: string; from: string; subject: string; receivedAt: string; body: string; webLink?: string; isRead?: boolean };
+            const unread = ((mail as { mail?: Mail[] }).mail ?? []).filter((m) => !m.isRead);
+            const base = mailItems(unread.map((m) => ({ id: m.id, subject: m.subject, from: { emailAddress: { name: m.from } }, receivedDateTime: m.receivedAt, bodyPreview: m.body, webLink: m.webLink })));
+            yield { type: "tool.started", agent: agent.name, server, tool: "fetch", callId: `mail-${ev.agent}`, args };
+            yield { type: "tool.completed", callId: `mail-${ev.agent}`, ok: true };
+            yield { type: "message", agent: agent.name, text: MAIL_READ_OK(base.length) };
+            const merged = mergeMail(base, answer);
+            const note = mailMergeText(merged.unjudged, merged.unknown);
+            if (note) yield { type: "message", agent: agent.name, text: note };
+            answer = merged.items;
+          }
+        }
+        const { items, dropped, sources } = dropEmpty(answer);
+        if (dropped) yield { type: "message", agent: ev.agent, text: droppedText(dropped, sources) };
+        // Like sdk.ts: the board agent's work items, read directly. The mock reads the ADO fixture the mock MCP serves.
         const ids = agent.enrichWorkItems ? workItemIds(items) : [];
         if (ids.length) {
           const server = agent.enrichWorkItems!;
@@ -105,7 +128,7 @@ export class MockRuntime implements AgentRuntime {
           if (decision === "allow") {
             const callId = `enrich-${ev.agent}`;
             yield { type: "tool.started", agent: agent.name, server, tool: "wit_work_item", callId, args };
-            const found = workItemsFrom(this.adoFixture()).filter((w) => w.id !== null && ids.includes(w.id));
+            const found = workItemsFrom(this.fixture("ado")).filter((w) => w.id !== null && ids.includes(w.id));
             yield { type: "tool.completed", callId, ok: true };
             yield { type: "message", agent: agent.name, text: ENRICH_OK(found.length) };
             yield { ...ev, items: enrichFromWorkItems(items, found) };
@@ -122,11 +145,11 @@ export class MockRuntime implements AgentRuntime {
     }
   }
 
-  /** fixtures/data/ado.json, or the Task's data in an eval (AGENTHUB_FIXTURE_DIR), like packages/mock-mcp. */
-  private adoFixture(): unknown {
+  /** fixtures/data/<name>.json, or the Task's data in an eval (AGENTHUB_FIXTURE_DIR), like packages/mock-mcp. */
+  private fixture(name: "ado" | "workiq"): unknown {
     const dir = process.env.AGENTHUB_FIXTURE_DIR || path.join(this.cfg.root, "fixtures/data");
     try {
-      return JSON.parse(readFileSync(path.join(dir, "ado.json"), "utf8"));
+      return JSON.parse(readFileSync(path.join(dir, `${name}.json`), "utf8"));
     } catch {
       return null;
     }
