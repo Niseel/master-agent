@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { refOf, type BriefItem } from "./brief.ts";
-import { carryOver, mergeCards, QUADRANT_LABEL, SOURCE_LABEL, viewCards, type Card, type CardStates, type CardView, type Quadrant, type SenderRules } from "./cards.ts";
+import { carryOver, mergeCards, QUADRANT_LABEL, sinceLabel, SOURCE_LABEL, viewCards, type Card, type CardStates, type CardView, type Quadrant, type SenderRules } from "./cards.ts";
 import type { HubConfig } from "./config.ts";
 import type { HubEvent } from "./events.ts";
 import { DENIED_PREFIX, findHint, hint } from "./hints.ts";
@@ -24,13 +24,14 @@ export interface BriefReport {
   usedAiCredits: number;
   maxAiCredits: number;
   durationMs: number;
-  /** "Có gì mới": the earlier brief compared against, and the keys of cards with no item in it. */
+  /** "Có gì mới": the previous run compared against (its day, and its time when known), and the keys of cards with no item in it. */
   previousDate?: string | null;
+  previousAt?: string | null;
   newKeys?: string[];
 }
 
 /** Latest brief-<date><suffix>.json in `dir` dated before `date` (or on it, with `sameDay`), or null. */
-export function previousBrief(dir: string, suffix: string, date: string, sameDay = false): { date: string; refs: Set<string>; items: BriefItem[] } | null {
+export function previousBrief(dir: string, suffix: string, date: string, sameDay = false): { date: string; at: string | null; refs: Set<string>; items: BriefItem[] } | null {
   if (!existsSync(dir)) return null;
   const re = new RegExp(`^brief-(\\d{4}-\\d{2}-\\d{2})${suffix.replace(/[^\w-]/g, "")}\\.json$`);
   const dates = readdirSync(dir)
@@ -44,7 +45,7 @@ export function previousBrief(dir: string, suffix: string, date: string, sameDay
     const items: Partial<BriefItem>[] = Array.isArray(data.items) ? data.items : [];
     // Briefs before 2026-11-28 have no `ref`: they match nothing, so the first day after the change marks all as new.
     const valid = items.filter((i) => i.source && i.ref) as BriefItem[];
-    return { date: last, refs: new Set(valid.map(refOf)), items: valid };
+    return { date: last, at: typeof data.at === "string" ? data.at : null, refs: new Set(valid.map(refOf)), items: valid };
   } catch {
     return null;
   }
@@ -137,9 +138,10 @@ p{margin:4px 0 0}.steps{margin:6px 0 0;padding-left:20px;color:var(--muted)}
 .fail{background:var(--fail-bg);color:var(--fail);border-radius:8px;padding:10px 14px}
 .warn{background:var(--q3-bg);color:var(--fg);border-radius:8px;padding:10px 14px;overflow-wrap:anywhere}
 footer{margin-top:32px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:12px}
+@media print{:root{--bg:#fff;--card:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e4e4df}body{font-size:12px}main{max-width:none;padding:0}.item,.fail,.warn{break-inside:avoid}h2{break-after:avoid}}
 </style></head><body><main>
 <h1>Check việc — ${esc(r.date)}</h1>
-<p class="sub">${todo.length} việc cần làm · ${r.items.length} mục từ các nguồn${r.previousDate ? ` · ${newCount} mới so với ${esc(r.previousDate)}` : ""}${failures.length ? ` · ${failures.length} nguồn lỗi` : ""}${r.warnings?.length ? ` · ${r.warnings.length} cảnh báo` : ""}</p>
+<p class="sub">${todo.length} việc cần làm · ${r.items.length} mục từ các nguồn${r.previousDate ? ` · ${newCount} mới so với ${esc(sinceLabel(r.date, r.previousDate, r.previousAt))}` : ""}${failures.length ? ` · ${failures.length} nguồn lỗi` : ""}${r.warnings?.length ? ` · ${r.warnings.length} cảnh báo` : ""}</p>
 ${failures.length ? `<h2>Không lấy được</h2><ul>${failures.map(([a, e]) => `<li class="fail"><b>${esc(a)}</b>: ${esc(e)}${hint(e) ? `<p>→ ${esc(hint(e)!)}</p>` : ""}</li>`).join("")}</ul>` : ""}
 ${r.warnings?.length ? `<h2>Cảnh báo</h2><ul>${r.warnings.map((w) => `<li class="warn">${esc(w)}${hint(w) ? `<p>→ ${esc(hint(w)!)}</p>` : ""}</li>`).join("")}</ul>` : ""}
 ${phishing.length ? `<h2>Nghi lừa đảo (không làm theo)</h2>${list(phishing)}` : ""}
@@ -171,17 +173,18 @@ export function saveReport(
   const report: BriefReport = { date, runtime: cfg.runtime, ...summarize(events), maxAiCredits: cfg.maxAiCredits, durationMs };
   const kept = carry?.marked.size ? carryOver(previousBrief(dir, suffix, date, true)?.items ?? [], report.items, carry.marked, carry.states) : [];
   if (kept.length) Object.assign(report, { items: [...report.items, ...kept], cards: mergeCards([...report.items, ...kept]) });
-  // "Có gì mới": compare with the last earlier day's brief (same runtime). No earlier brief = nothing marked.
-  const prev = previousBrief(dir, suffix, date);
+  // "Có gì mới": compare with the previous run (same runtime), same day included (Thành, 2026-11-30: "so với lượt
+  // trước"; before, a same-day rerun compared with the day before). No earlier brief = nothing marked.
+  const prev = previousBrief(dir, suffix, date, true);
   if (prev) {
     const fresh = report.cards.filter((c) => !c.items.some((i) => prev.refs.has(refOf(i))));
-    Object.assign(report, { previousDate: prev.date, newKeys: fresh.map((c) => c.key) });
+    Object.assign(report, { previousDate: prev.date, previousAt: prev.at, newKeys: fresh.map((c) => c.key) });
   }
   const file = path.join(dir, `brief-${date}${suffix}.html`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, renderReport(report, rules));
   // Items only (no failures/warnings): what the next day compares against. Stays local (reports/ is gitignored).
   // A run stopped midway has partial items: keep the day's earlier memory.
-  if (!stopped) writeFileSync(path.join(dir, `brief-${date}${suffix}.json`), JSON.stringify({ date, runtime: cfg.runtime, items: report.items }, null, 2));
+  if (!stopped) writeFileSync(path.join(dir, `brief-${date}${suffix}.json`), JSON.stringify({ date, at: now.toISOString(), runtime: cfg.runtime, items: report.items }, null, 2));
   return { report, file };
 }

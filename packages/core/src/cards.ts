@@ -49,6 +49,10 @@ const sorted = <T extends string | number>(xs: (T | null)[]) => xs.filter((x): x
 const min = <T extends string | number>(xs: (T | null)[]) => sorted(xs)[0] ?? null;
 const max = <T extends string | number>(xs: (T | null)[]) => sorted(xs).at(-1) ?? null;
 
+/** What "N mới so với …" names: the previous run's time when it was the same day, else its day. */
+export const sinceLabel = (date: string, previousDate: string, previousAt?: string | null) =>
+  previousAt && previousDate === date ? `lượt ${new Date(previousAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}` : previousDate;
+
 export function mergeCards(items: BriefItem[]): Card[] {
   const parent = new Map<string, string>();
   const find = (x: string): string => {

@@ -796,3 +796,14 @@ Mẫu mỗi mục:
 
 - Thấy: bước "Liên quan" trả 400. `links.ts:14` `.max(50)` sinh `maxItems`, strict schema không nhận.
 - Thấy: không kiểm được "Đã đọc" vì không có card mail/Teams nào. Shape PATCH `do_action` vẫn đang đoán (`do_action` không có `inputSchema`).
+
+## 2026-11-30 (lần 14) — kiểm bản sửa `f614cee`
+
+- Thấy: typecheck xanh, `test` 85/85. `pnpm wit` đọc thẳng, 0.00 credit, audit không còn `ado-ado-`.
+- Thấy: `pnpm workiq-schema` 0 credit: `do_action` không có `inputSchema`; mô tả nói đổi trường dùng `update_entity`. `get_schema` ×3 lỗi `Provide 'operationType' — must be 'fetch', 'create', 'update', 'action', or 'function'`.
+- Thấy: check việc 2 lượt: A 45.74 credit (~57s), B 45.53 credit (61.2s); cao hơn lần 13 (29.5–35.1). Lượt B adorepo-reader 16.05 (do hỏi lại theo schema).
+- Thấy: so với thực tế: mail chưa đọc app 1 / thật 2; Teams app 0 / thật 2; board 0 / thật 0 (đúng). Eisenhower 4/4 card đúng. Liên quan lượt B 1 cặp, sai. Không còn 400.
+- Thấy: "Đã đọc" mail lỗi `Missing required argument 'actionUrl'` (`do_action`, `argKeys` `path, action, body`); kết quả lỗi bị cache.
+- Thấy: `parseItems` bỏ item JSON hợp lệ thiếu `source` → hỏi lại → item rỗng → 0 mục (eval adorepo `orders!71`, code PR #12).
+- Thấy: eval Pass 0/2 (25.47 + 29.04 credit), Nhận đúng việc 0.57 / 0.68, kết quả `evals/results/2026-11-30T032545.json`.
+- Chi tiết + đề xuất: [issues/2026-11-30-work14-bugs.md](issues/2026-11-30-work14-bugs.md).

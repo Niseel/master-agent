@@ -35,7 +35,7 @@ export const TOUR: Step[] = [
     title: "Thêm cổng và agent",
     text: "Catalog: cổng có sẵn (Outlook + Teams, Azure DevOps, GitHub, Azure), agent có sẵn, cổng hay agent tự tạo, import từ mcp.json của VS Code. Kéo vào sơ đồ, rồi kéo dây từ agent sang cổng. Chọn dây hoặc node rồi bấm Delete để gỡ.",
   },
-  { el: "panel", tab: "detail", title: "Chi tiết", text: "Trạng thái, thời gian, credit, tool đã gọi (✓ / ✗ / ⛔ bị gate chặn) và thông báo của node đang chọn." },
+  { el: "panel", tab: "detail", title: "Chi tiết", text: "Trạng thái, thời gian, credit, tool đã gọi (✓ / ✗ / ⛔ bị gate chặn), thông báo của Agent Hub và (gấp lại) lời của model cho node đang chọn." },
   {
     el: "panel",
     tab: "config",
@@ -59,12 +59,12 @@ export const TOUR: Step[] = [
   {
     el: "report",
     title: "Mail và Teams chưa đọc",
-    text: "Mọi mục chưa đọc đều hiện: mail chưa đọc được Agent Hub đọc thẳng từ Outlook, model chỉ chấm việc nên không mail nào bị sót. Mục không phải việc nằm trong \"Mail / Teams chưa đọc khác\": Đã xem, Luôn quan trọng, Bỏ qua người gửi (lưu vào quy tắc chung). Mail nghi lừa đảo hiện ở dải đỏ, không bao giờ thành việc.",
+    text: "Mọi mục chưa đọc đều hiện: mail và tin Teams chưa đọc được Agent Hub đọc thẳng từ Outlook / Teams, model chỉ chấm việc nên không mục nào bị sót. Mục không phải việc nằm trong \"Mail / Teams chưa đọc khác\": Đã xem, Luôn quan trọng, Bỏ qua người gửi (lưu vào quy tắc chung). Mail nghi lừa đảo hiện ở dải đỏ, không bao giờ thành việc.",
   },
   {
     el: "report",
     title: "Làm việc với card",
-    text: "Bấm card: nội dung gốc, link, todo list (sửa, thêm, sắp xếp, gạch, tick); Đã xong hoặc Ẩn. Mở card mail / Teams (hoặc bấm Đã xem) thì mục đó được đánh dấu đã đọc trong Outlook / Teams; card vẫn ở đây tới khi Đã xong hoặc Ẩn. Nguồn đổi sau đó thì card hiện lại với nhãn \"Cập nhật mới\". Bộ lọc Cần làm / Đã xong / Đã ẩn / Mục khác; Xuất Markdown để dán chỗ khác.",
+    text: "Bấm card: nội dung gốc, link, todo list (sửa, thêm, sắp xếp, gạch, tick); Đã xong hoặc Ẩn. Mở card mail (hoặc bấm Đã xem) thì mail đó được đánh dấu đã đọc trong Outlook (lỗi thì có nút Thử lại; tin Teams chưa đánh dấu được); card vẫn ở đây tới khi Đã xong hoặc Ẩn. Nguồn đổi sau đó thì card hiện lại với nhãn \"Cập nhật mới\". Bộ lọc Cần làm / Đã xong / Đã ẩn / Mục khác; Xuất Markdown để dán chỗ khác.",
   },
 ];
 

@@ -154,5 +154,11 @@
       "requestedFor": "Lê C",
       "url": "https://dev.azure.com/org/proj/_build/results?buildId=901"
     }
-  ]
+  ],
+  "buildLogs": {
+    "901": [
+      "[load-test] p95 2300ms > 1500ms",
+      "##[error] Load test threshold exceeded"
+    ]
+  }
 }

@@ -13,8 +13,8 @@ import {
 import { MIN_SESSION_CREDITS, windowPrompt, windowStart, type AgentSpec } from "../agents.ts";
 export { MIN_SESSION_CREDITS };
 import { az } from "../auth.ts";
-import { AgentResult, dropEmpty, droppedText, parseItems, type BriefItem } from "../brief.ts";
-import { MAIL_READ_FAILED, MAIL_READ_OK, mailItems, mailMergeText, mailPrompt, mergeMail, messagesFrom, unreadMailUrl } from "../mail.ts";
+import { badItemsText, dropEmpty, droppedText, parseItems, type BriefItem, type Source } from "../brief.ts";
+import { CHATS_URL, chatMessagesUrl, commsItems, commsPrompt, graphFrom, mailMergeText, mergeRead, READ_FAILED, READ_OK, unreadChats, unreadMailUrls, unreadMessages, type Mail } from "../comms.ts";
 import { DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
@@ -95,13 +95,12 @@ export async function waitForMcp(s: Pick<CopilotSession, "rpc">, names: string[]
 export const sessionTools = (a: Pick<AgentSpec, "readTools">) => (a.readTools === "*" ? ["mcp:*"] : a.readTools.map((t) => `mcp:${t}`));
 
 /**
- * Second turn when the first answer had no `{ items }` JSON: same session (the tool results are in its history), now
- * with the response schema. Work run 13: with the schema on the first turn the model called its tools, then answered
- * one placeholder item.
+ * Second turn when the first answer had no `{ items }` JSON: same session (the tool results are in its history), still
+ * without a response schema. Work runs 13–14: with the strict schema the model answered one placeholder item.
  */
 export const FORMAT_PROMPT =
-  "Viết lại kết quả vừa tìm được thành JSON đúng schema { items }: một item cho MỖI mục nguồn đã tìm thấy, giữ đủ nội dung " +
-  "(title, summary, detail, ref đúng như nguồn). Không gọi thêm tool. Không có mục nào thì { items: [] }.";
+  "Trả lời lại CHỈ bằng một khối JSON { \"items\": [...] } theo đúng các trường đã dặn: một item cho MỖI mục nguồn đã tìm " +
+  "thấy, có source, ref, title, summary, detail lấy từ kết quả tool. Không gọi thêm tool. Không có mục nào thì { \"items\": [] }.";
 
 /**
  * Real Copilot SDK runtime. Used for both:
@@ -171,11 +170,9 @@ export class SdkRuntime implements AgentRuntime {
       });
       this.sessions.add(session);
       const s = session;
-      let toolsOk = 0;
       s.on((ev) => {
         const h = mapSdkEvent(a.name, ev);
         if (h?.type === "usage" && !h.maxAiCredits) h.maxAiCredits = budget;
-        if (h?.type === "tool.completed" && h.ok) toolsOk++;
         if (h) q.push(h);
         // Budget hit: stop this agent. Never raise the limit automatically (PLAN §5.8).
         if (ev.type === "session_limits_exhausted.requested") void s.abort();
@@ -183,19 +180,20 @@ export class SdkRuntime implements AgentRuntime {
       const stuck = await waitForMcp(s, Object.keys(a.mcpServers));
       if (stuck.length) q.push({ type: "message", agent: a.name, text: `MCP chưa kết nối sau 60s: ${stuck.join(", ")}` });
       const now = input.now ? new Date(input.now) : new Date();
-      const mail = input.window && a.prefetchMail ? await this.prefetchMail(s, a, windowStart(input.window, now), q) : null;
-      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", a.task, mail?.prompt ?? ""].filter(Boolean).join("\n\n");
+      const read = input.window && a.prefetchMail ? await this.prefetchComms(s, a, windowStart(input.window, now), q) : null;
+      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", a.task, read?.prompt ?? ""].filter(Boolean).join("\n\n");
       if (a.output === "workItem") {
         const item = (await this.directWorkItem(s, a, q)) ?? (await s.sendAndWait({ prompt }, WorkItem, this.cfg.timeoutMs));
         q.push({ type: "workitem.result", agent: a.name, item });
       } else {
-        const answer = await this.answer(s, a, prompt, q);
-        const merged = mail ? mergeMail(mail.items, answer) : null;
+        const answer = await this.answer(s, a, prompt, q, new Map(read?.items.map((i) => [i.ref, i.source])));
+        const merged = read?.covered.length ? mergeRead(read.items, answer, read.covered) : null;
         const note = merged && mailMergeText(merged.unjudged, merged.unknown);
         if (note) q.push({ type: "message", agent: a.name, text: note });
         const { items, dropped, sources } = dropEmpty(merged?.items ?? answer);
         if (dropped) q.push({ type: "message", agent: a.name, text: droppedText(dropped, sources) });
-        if (!items.length && toolsOk) q.push({ type: "message", agent: a.name, text: `Model trả 0 mục dù ${toolsOk} lời gọi tool có kết quả` });
+        // Work run 14: "0 mục dù N lời gọi tool có kết quả" also showed when 0 was right (an empty board). A broken answer
+        // already says so above (re-asked, wrong items, empty items); a clean `{ items: [] }` is taken as it is.
         q.push({ type: "agent.result", agent: a.name, items: await this.enrich(s, a, items, q) });
       }
       q.push({ type: "agent.completed", agent: a.name, durationMs: Date.now() - t0 });
@@ -210,27 +208,57 @@ export class SdkRuntime implements AgentRuntime {
   }
 
   /**
-   * The reader's items. First turn without a schema (the model calls its tools and writes `{ items }` as text, read
-   * leniently); only if that text has no such JSON, a second turn with the strict schema (FORMAT_PROMPT).
+   * The reader's items. No turn has a response schema: the model writes `{ items }` as text, read item by item
+   * (brief.ts parseItems). Only if the text has no such JSON, one more turn asks for it (FORMAT_PROMPT).
+   * `known`: refs read in code, so an item without `source` still gets the right one.
    */
-  private async answer(s: CopilotSession, a: AgentSpec, prompt: string, q: EventQueue<HubEvent>): Promise<BriefItem[]> {
-    const first = await s.sendAndWait({ prompt }, this.cfg.timeoutMs);
-    const parsed = parseItems(first?.data.content ?? "");
-    if (parsed) {
-      if (parsed.bad) q.push({ type: "message", agent: a.name, text: `Bỏ ${parsed.bad} mục sai định dạng` });
-      return parsed.items;
+  private async answer(s: CopilotSession, a: AgentSpec, prompt: string, q: EventQueue<HubEvent>, known = new Map<string, Source>()): Promise<BriefItem[]> {
+    const sourceOf = (x: Record<string, unknown>) => known.get(String(x.ref ?? "").trim()) ?? (a.sources?.length === 1 ? a.sources[0] : undefined);
+    let parsed = parseItems((await s.sendAndWait({ prompt }, this.cfg.timeoutMs))?.data.content ?? "", sourceOf);
+    if (!parsed) {
+      q.push({ type: "message", agent: a.name, text: "Câu trả lời chưa có JSON { items }: hỏi lại một lượt" });
+      parsed = parseItems((await s.sendAndWait({ prompt: FORMAT_PROMPT }, this.cfg.timeoutMs))?.data.content ?? "", sourceOf);
     }
-    q.push({ type: "message", agent: a.name, text: "Câu trả lời chưa có JSON { items }: hỏi lại một lượt theo schema" });
-    return (await s.sendAndWait({ prompt: FORMAT_PROMPT }, AgentResult, this.cfg.timeoutMs)).items;
+    if (!parsed) {
+      q.push({ type: "message", agent: a.name, text: "Hỏi lại vẫn không có JSON { items }: agent không có mục nào" });
+      return [];
+    }
+    if (parsed.bad) q.push({ type: "message", agent: a.name, text: badItemsText(parsed.bad, parsed.badFields) });
+    return parsed.items;
   }
 
-  /** comms-reader: the window's unread mail, read directly (mail.ts). null = failed or denied: the model reads it. */
-  private async prefetchMail(s: CopilotSession, a: AgentSpec, start: Date, q: EventQueue<HubEvent>) {
-    const res = await this.direct(s, a, a.prefetchMail!, "fetch", { entityUrls: [unreadMailUrl(start)] }, q);
-    // A result with no mail list in it (an error text, an unknown shape) falls back to the model.
-    const messages = res ? messagesFrom(res) : null;
-    q.push({ type: "message", agent: a.name, text: messages ? MAIL_READ_OK(messages.length) : MAIL_READ_FAILED });
-    return messages ? { items: mailItems(messages), prompt: mailPrompt(messages) } : null;
+  /**
+   * comms-reader: the window's unread mail (all folders + Inbox) and Teams messages, read directly (comms.ts), one
+   * `fetch` per path so each answer is told apart. A source whose read fails or cannot be told stays with the model.
+   */
+  private async prefetchComms(s: CopilotSession, a: AgentSpec, start: Date, q: EventQueue<HubEvent>) {
+    const read = async (url: string) => {
+      const res = await this.direct(s, a, a.prefetchMail!, "fetch", { entityUrls: [url] }, q);
+      const g = res ? graphFrom(res) : null;
+      // No Graph list in the answer (an error text, an unknown shape): not an empty list.
+      return g && (g.lists || g.mail.length || g.chats.length || g.messages.length) ? g : null;
+    };
+    const [all, inbox, chatList] = await Promise.all([...unreadMailUrls(start).map(read), read(CHATS_URL)]);
+    const covered: Source[] = [];
+    let mail: Mail[] | undefined;
+    if (all || inbox) {
+      mail = [...new Map([...(all?.mail ?? []), ...(inbox?.mail ?? [])].map((m) => [m.id, m])).values()];
+      covered.push("outlook");
+    } else q.push({ type: "message", agent: a.name, text: READ_FAILED("mail") });
+    const chats = chatList ? unreadChats(chatList.chats, start) : null;
+    let messages: ReturnType<typeof unreadMessages> | undefined;
+    if (chats) {
+      // ponytail: 10 most recent unread chats, 20 newest messages each.
+      const got = await Promise.all(chats.slice(0, 10).map(async (c) => (await read(chatMessagesUrl(c.id)))?.messages.map((m) => ({ ...m, chatId: m.chatId ?? c.id })) ?? null));
+      if (got.every(Boolean)) {
+        messages = unreadMessages(got.flat() as NonNullable<(typeof got)[number]>, chatList!.chats, start);
+        covered.push("teams");
+      } else q.push({ type: "message", agent: a.name, text: READ_FAILED("tin Teams", "không đọc được tin của một cuộc chat") });
+    } else q.push({ type: "message", agent: a.name, text: READ_FAILED("tin Teams", chatList ? "không biết lúc đọc cuối của cuộc chat" : "") });
+    if (!covered.length) return null;
+    const detail = all && inbox ? ` (Inbox ${inbox.mail.length}, mọi thư mục ${all.mail.length})` : "";
+    q.push({ type: "message", agent: a.name, text: READ_OK(mail?.length ?? null, messages?.length ?? null, detail) });
+    return { items: commsItems(mail ?? [], messages ?? [], chatList?.chats ?? []), prompt: commsPrompt({ mail, messages, chats: chatList?.chats }), covered };
   }
 
   /**

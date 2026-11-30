@@ -1,7 +1,7 @@
 /** Check việc output: to-do cards (milestone-1 §5). Click a card for the original content, links and its todo list. */
 import { useState } from "react";
 import { refOf } from "@agenthub/core/brief";
-import { QUADRANT_LABEL, senderRules, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
+import { QUADRANT_LABEL, senderRules, sinceLabel, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
 import type { Reads, Snapshot } from "./state.ts";
 
 type Filter = "todo" | "done" | "hidden" | "other";
@@ -55,7 +55,9 @@ export function Cards({
           ))}
         </nav>
         <span className="muted">
-          {r.previousDate ? `${r.newKeys?.length ?? 0} mới so với ${r.previousDate} · ` : ""}
+          {r.previousDate ? `${r.newKeys?.length ?? 0} mới so với ${sinceLabel(r.date, r.previousDate, r.previousAt)} · ` : ""}
+          {/* Work run 14: an agent said 3 items, the board showed 2 cards (two were merged). */}
+          {r.items.length > r.cards.length ? `${r.items.length} mục gộp thành ${r.cards.length} card · ` : ""}
           {Object.keys(r.failures).length} nguồn lỗi · {r.warnings?.length ?? 0} cảnh báo · {r.usedAiCredits.toFixed(2)} credits
           {snap.status === "stopped" ? " · đã dừng giữa chừng" : ""}
         </span>
@@ -84,6 +86,7 @@ export function Cards({
             }}
             onMark={onMark}
             reads={snap.reads}
+            onRead={onRead}
             links={v.related.map((r) => ({ ref: r, card: views.find((x) => x.items.some((i) => refOf(i) === r)) }))}
             onOpen={(key) => {
               const target = views.find((x) => x.key === key);
@@ -157,12 +160,14 @@ function CardItem({
   links,
   onOpen,
   reads,
+  onRead,
 }: {
   v: CardView;
   open: boolean;
   onToggle: () => void;
   onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
   reads: Reads;
+  onRead: (key: string) => void;
   /** Items this card is only about (separate cards). */
   links: Link[];
   onOpen: (key: string) => void;
@@ -200,12 +205,22 @@ function CardItem({
           )}
         </div>
       )}
-      {open && <CardDetail v={v} onMark={onMark} reads={reads} />}
+      {open && <CardDetail v={v} onMark={onMark} reads={reads} onRead={onRead} />}
     </li>
   );
 }
 
-function CardDetail({ v, onMark, reads }: { v: CardView; onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void; reads: Reads }) {
+function CardDetail({
+  v,
+  onMark,
+  reads,
+  onRead,
+}: {
+  v: CardView;
+  onMark: (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => void;
+  reads: Reads;
+  onRead: (key: string) => void;
+}) {
   const [draft, setDraft] = useState("");
   const save = (todos: TodoStep[]) => onMark(v.key, { todos });
   const steps = v.steps;
@@ -265,7 +280,7 @@ function CardDetail({ v, onMark, reads }: { v: CardView; onMark: (key: string, c
             )}
           </div>
           <div className="origin-text">{i.detail || i.summary}</div>
-          {(i.source === "outlook" || i.source === "teams") && <ReadMark at={reads.marked[refOf(i)]} error={reads.errors[refOf(i)]} source={SOURCE_LABEL[i.source]} />}
+          {(i.source === "outlook" || i.source === "teams") && <ReadMark at={reads.marked[refOf(i)]} error={reads.errors[refOf(i)]} source={SOURCE_LABEL[i.source]} onRetry={i.source === "outlook" ? () => onRead(v.key) : undefined} />}
           {i.images.filter(http).length > 0 && (
             <div className="images">
               {i.images.filter(http).map((u, k) => (
@@ -294,8 +309,18 @@ function CardDetail({ v, onMark, reads }: { v: CardView; onMark: (key: string, c
 }
 
 /** Whether opening the card marked this mail / message read in its source. */
-function ReadMark({ at, error, source }: { at?: string; error?: string; source: string }) {
+function ReadMark({ at, error, source, onRetry }: { at?: string; error?: string; source: string; onRetry?: () => void }) {
   if (at) return <div className="read-mark ok">✓ Đã đánh dấu đã đọc trong {source}</div>;
-  if (error) return <div className="read-mark error">Chưa đánh dấu được đã đọc trong {source}: {error}</div>;
+  if (error)
+    return (
+      <div className="read-mark error">
+        Chưa đánh dấu được đã đọc trong {source}: {error}{" "}
+        {onRetry && (
+          <button type="button" onClick={onRetry}>
+            Thử lại
+          </button>
+        )}
+      </div>
+    );
   return <div className="read-mark muted">Đang đánh dấu đã đọc trong {source}…</div>;
 }

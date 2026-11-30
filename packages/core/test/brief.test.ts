@@ -181,16 +181,18 @@ test("có gì mới: items not in the last earlier brief (same runtime) are mark
     assert.equal(day1.report.previousDate, undefined);
     assert.ok(existsSync(path.join(dir, "brief-2026-11-25-mock.json")));
     saveReport({ ...cfg, runtime: "byok" }, result([]), 1, new Date("2026-11-26T08:00:00Z")); // other runtime: ignored
-    // Same ref, new title = same item; same day rerun compares with the day before, not with itself.
-    for (let k = 0; k < 2; k++) {
-      const day2 = saveReport(cfg, result([wi("1", "A (sửa)"), wi("2", "B"), wi("3", "C")]), 1, new Date("2026-11-27T08:00:00Z"));
-      assert.equal(day2.report.previousDate, "2026-11-25");
-      assert.deepEqual(day2.report.newKeys, ["ado:3"]);
-      assert.match(readFileSync(day2.file, "utf8"), /1 mới so với 2026-11-25[\s\S]*<span class="badge new">Mới<\/span>/);
-    }
-    // A stopped run (Dừng) must not replace the day's memory with partial items.
+    // Same ref, new title = same item. The first run of a day compares with the last run of an earlier day.
+    const day2 = saveReport(cfg, result([wi("1", "A (sửa)"), wi("2", "B"), wi("3", "C")]), 1, new Date("2026-11-27T08:00:00Z"));
+    assert.equal(day2.report.previousDate, "2026-11-25");
+    assert.deepEqual(day2.report.newKeys, ["ado:3"]);
+    assert.match(readFileSync(day2.file, "utf8"), /1 mới so với 2026-11-25[\s\S]*<span class="badge new">Mới<\/span>/);
+    // A rerun the same day compares with the run before it (Thành, 2026-11-30), named by its time.
+    const rerun = saveReport(cfg, result([wi("1"), wi("2"), wi("3"), wi("4", "D")]), 1, new Date("2026-11-27T08:30:00Z"));
+    assert.deepEqual([rerun.report.previousDate, rerun.report.previousAt, rerun.report.newKeys], ["2026-11-27", "2026-11-27T08:00:00.000Z", ["ado:4"]]);
+    assert.match(readFileSync(rerun.file, "utf8"), /1 mới so với lượt \d\d:\d\d/);
+    // A stopped run (Dừng) must not replace the memory with partial items.
     saveReport(cfg, result([]), 1, new Date("2026-11-27T09:00:00Z"), true);
-    assert.equal(JSON.parse(readFileSync(path.join(dir, "brief-2026-11-27-mock.json"), "utf8")).items.length, 3);
+    assert.equal(JSON.parse(readFileSync(path.join(dir, "brief-2026-11-27-mock.json"), "utf8")).items.length, 4);
   } finally {
     process.env.AGENTHUB_REPORT_DIR = before;
   }

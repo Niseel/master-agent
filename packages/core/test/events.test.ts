@@ -32,5 +32,9 @@ test("errors, budget and messages", () => {
   assert.equal(mapSdkEvent("a", ev("assistant.message_delta", { deltaContent: "x" })), null);
   // Work run 11: the structured answer showed as raw JSON under "Thông báo".
   assert.equal(mapSdkEvent("a", ev("assistant.message", { content: '{"link":null,"summary":"x"}' })), null);
-  assert.deepEqual(mapSdkEvent("a", ev("assistant.message", { content: "{ chưa xong" })), { type: "message", agent: "a", text: "{ chưa xong" });
+  assert.deepEqual(mapSdkEvent("a", ev("assistant.message", { content: "{ chưa xong" })), { type: "model.text", agent: "a", text: "{ chưa xong" });
+  // Work run 14: the model's words and its ```json block under "Thông báo". Words are kept apart, the block dropped.
+  assert.deepEqual(mapSdkEvent("a", ev("assistant.message", { content: 'Here are the items:\n```json\n{"items":[]}\n```' })), { type: "model.text", agent: "a", text: "Here are the items:" });
+  assert.equal(mapSdkEvent("a", ev("assistant.message", { content: '```json\n{"items":[]}\n```' })), null);
+  assert.equal(mapSdkEvent("a", ev("assistant.message", { content: '[{"ref":"1"}]' })), null);
 });

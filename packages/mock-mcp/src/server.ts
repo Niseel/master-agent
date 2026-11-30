@@ -66,41 +66,94 @@ if (kind === "workiq") {
     webLink: m.webLink,
     isRead: m.isRead ?? false,
   });
-  /** `/me/messages?$filter=…`: only the two conditions seen at Work are applied. ponytail: no $top / paging. */
+  /**
+   * `/me/messages?$filter=…` and `/me/mailFolders/inbox/messages?$filter=…`: only the two conditions seen at Work are
+   * applied. A fixture mail with `folder` other than "inbox" is left out of the Inbox list. ponytail: no $top / paging.
+   */
   const messageList = (p: string) => {
     const [base, query = ""] = p.split("?");
-    if (base !== "/me/messages") return null;
+    if (base !== "/me/messages" && base !== "/me/mailFolders/inbox/messages") return null;
     const filter = new URLSearchParams(query).get("$filter") ?? "";
     const since = filter.match(/receivedDateTime ge (\S+)/i)?.[1];
     const unread = /isRead eq false/i.test(filter);
-    const mail = (data.mail as Mail[]).filter((m) => (!unread || !m.isRead) && (!since || Date.parse(m.receivedAt) >= Date.parse(since)));
+    const mail = (data.mail as (Mail & { folder?: string })[]).filter(
+      (m) => (!unread || !m.isRead) && (!since || Date.parse(m.receivedAt) >= Date.parse(since)) && (base === "/me/messages" || (m.folder ?? "inbox") === "inbox"),
+    );
     return { path: p, value: mail.map(graphMail) };
+  };
+  // Teams as Graph chats (Work run 14: unread Teams read in code). One chat per fixture `chat` name; the user last
+  // read a chat at its newest read message. ponytail: Graph shapes from the docs, not yet seen through Work IQ.
+  type Teams = { id: string; chat: string; chatType?: string; from: string; sentAt: string; text: string; webLink?: string; isRead?: boolean; mentions?: string[] };
+  const teams = (data.teams ?? []) as Teams[];
+  const chatNames = [...new Set(teams.map((t) => t.chat))];
+  const chatId = (name: string) => `chat-${chatNames.indexOf(name) + 1}`;
+  const graphMessage = (t: Teams) => ({
+    id: t.id,
+    chatId: chatId(t.chat),
+    messageType: "message",
+    createdDateTime: t.sentAt,
+    from: { user: { displayName: t.from } },
+    body: { contentType: "text", content: t.text },
+    mentions: (t.mentions ?? []).map((name) => ({ mentioned: { user: { displayName: name } } })),
+    webUrl: t.webLink ?? null,
+  });
+  const newest = (list: Teams[]) => [...list].sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
+  const chats = () =>
+    chatNames.map((name) => {
+      const list = newest(teams.filter((t) => t.chat === name));
+      const lastRead = list.find((t) => t.isRead)?.sentAt ?? "2000-01-01T00:00:00Z";
+      return {
+        id: chatId(name),
+        topic: name,
+        chatType: list[0].chatType ?? (/\(1[-:]1\)/.test(name) ? "oneOnOne" : "group"),
+        webUrl: list[0].webLink ?? null,
+        viewpoint: { isHidden: false, lastMessageReadDateTime: lastRead },
+        lastMessagePreview: graphMessage(list[0]),
+      };
+    });
+  const chatList = (p: string) => {
+    const base = p.split("?")[0];
+    // Newest chat first, as `$orderby=lastMessagePreview/createdDateTime desc` asks.
+    if (base === "/me/chats") return { path: p, value: chats().sort((a, b) => Date.parse(b.lastMessagePreview.createdDateTime) - Date.parse(a.lastMessagePreview.createdDateTime)) };
+    const id = base.match(/^\/me\/chats\/([^/]+)\/messages$/)?.[1];
+    if (!id) return null;
+    const name = chatNames.find((n) => chatId(n) === id);
+    return name ? { path: p, value: newest(teams.filter((t) => t.chat === name)).map(graphMessage) } : { path: p, error: "not found" };
   };
   server.registerTool(
     "fetch",
     // Real param (Work, 2026-11-25): `entityUrls`, relative Graph-style paths. Real result: "a JSON array with a result per
     // path"; ponytail: the wrapper of one result is guessed ({ path, value } for a list).
     { description: "Fetch one or more WorkIQ entities by path", inputSchema: { entityUrls: z.array(z.string()) }, annotations: readOnly },
-    async ({ entityUrls }) => json(entityUrls.map((p) => messageList(p) ?? entities[p] ?? { path: p, error: "not found" })),
+    async ({ entityUrls }) => json(entityUrls.map((p) => messageList(p) ?? chatList(p) ?? entities[p] ?? { path: p, error: "not found" })),
   );
   server.registerTool(
     "search_paths",
     { description: "Search available WorkIQ entity paths", inputSchema: { query: z.string() }, annotations: readOnly },
-    async () => json({ paths: ["/me/messages", "/me/chats/messages", ...Object.keys(entities)] }),
+    async () => json({ paths: ["/me/messages", "/me/mailFolders/inbox/messages", "/me/chats", ...Object.keys(entities)] }),
   );
   server.registerTool(
     "get_schema",
-    { description: "Get the request/response schema for a WorkIQ path", inputSchema: { path: z.string(), operation: z.string().optional() }, annotations: readOnly },
-    async ({ path: p }) => json({ path: p, fields: ["id", "from", "subject", "receivedAt", "body", "webLink"] }),
+    // Work run 14: without operationType the real tool answers this error.
+    { description: "Get the request/response schema for a WorkIQ path", inputSchema: { path: z.string(), operationType: z.string().optional() }, annotations: readOnly },
+    async ({ path: p, operationType }) =>
+      operationType ? json({ path: p, operationType, fields: ["id", "subject", "isRead"] }) : fail("Provide 'operationType' — must be 'fetch', 'create', 'update', 'action', or 'function'"),
   );
   server.registerTool(
     "do_action",
-    { description: "Run a WorkIQ action, including write operations", inputSchema: { path: z.string(), action: z.string(), body: z.unknown().optional() } },
+    // Work run 14: the real tool needs `actionUrl` ("Missing required argument 'actionUrl'"). Agent Hub never calls it.
+    { description: "Run a WorkIQ action, including write operations", inputSchema: { actionUrl: z.string().optional(), path: z.string().optional(), action: z.string().optional(), body: z.unknown().optional() } },
+    async ({ actionUrl }) => (actionUrl ? json({ error: NEVER }) : fail("Missing required argument 'actionUrl'")),
+  );
+  server.registerTool(
+    "update_entity",
     // Only "đã đọc", which Agent Hub calls itself when the user opens a card (core/src/gate-client.ts), never an agent.
-    // ponytail: real params unknown until Work; this follows Microsoft Graph (PATCH isRead).
-    async ({ path: p, action, body }) => {
-      if (action !== "PATCH" || (body as { isRead?: unknown } | undefined)?.isRead !== true) return json({ error: NEVER });
-      return entities[p] ? json({ path: p, isRead: true }) : fail(`Entity ${p} not found`);
+    // ponytail: params by analogy with create_entity {parentUrl, jsonBody} seen at Work; [Work] check.
+    { description: "Update a WorkIQ entity by writing JSON to its path; returns the updated entity", inputSchema: { entityUrl: z.string(), jsonBody: z.unknown() } },
+    async ({ entityUrl, jsonBody }) => {
+      const body = typeof jsonBody === "string" ? JSON.parse(jsonBody) : jsonBody;
+      if (!/^\/me\/messages\/[^/]+$/.test(entityUrl) || (body as { isRead?: unknown })?.isRead !== true) return json({ error: NEVER });
+      return entities[entityUrl] ? json({ ...(entities[entityUrl] as object), isRead: true }) : fail(`Entity ${entityUrl} not found`);
     },
   );
   server.registerTool(
@@ -218,7 +271,9 @@ if (kind === "workiq") {
   server.registerTool(
     "pipelines_build_log",
     { description: "Build log access. 'list', 'get_content'", inputSchema: { ...loose, buildId: z.number().optional() }, annotations: readOnly },
-    async () => json({ lines: ["[load-test] p95 2300ms > 1500ms", "##[error] Load test threshold exceeded"] }),
+    // Only the log lines the data has (`buildLogs` by build id). Work run 14: fixed lines here were taken for the eval
+    // Task's build and judged as made up.
+    async ({ buildId }) => json({ lines: (data.buildLogs ?? {})[String(buildId)] ?? [] }),
   );
   server.registerTool(
     "core_list_project_teams",

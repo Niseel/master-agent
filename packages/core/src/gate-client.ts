@@ -100,30 +100,35 @@ export async function openGate(
 }
 
 /**
- * Work IQ call that marks one mail / Teams message read, or null (other source, or an id that is not a plain id).
- * ponytail: shape guessed from Microsoft Graph (PATCH isRead) and the mock's paths. [Work] check with Work IQ
- * `get_schema`; Teams may only mark a whole chat read.
+ * Work IQ call that marks one mail read, or null (other source, or an id that is not a plain id).
+ * ponytail: `update_entity` params by analogy with `create_entity` {parentUrl, jsonBody} seen at Work run 11; [Work]
+ * check (`pnpm workiq-schema`). Teams: Graph marks a whole chat read (`markChatReadForUser`, needs the chat and user
+ * ids), not one message: not done.
  */
 export function markReadArgs(i: Pick<BriefItem, "source" | "ref">): Record<string, unknown> | null {
   const id = i.ref.trim();
-  const base = i.source === "outlook" ? "/me/messages/" : i.source === "teams" ? "/me/chats/messages/" : null;
-  return base && ITEM_ID.test(id) ? { path: base + id, action: "PATCH", body: { isRead: true } } : null;
+  return i.source === "outlook" && ITEM_ID.test(id) ? { entityUrl: `/me/messages/${id}`, jsonBody: { isRead: true } } : null;
 }
 
 const text = (content: unknown) => (Array.isArray(content) ? content.map((c) => (c as { text?: string }).text ?? "").join(" ") : String(content ?? "")).slice(0, 300);
 
+const NOT_MARKABLE = (source: string) =>
+  source === "teams" ? "Teams chưa đánh dấu đã đọc được từng tin (Graph chỉ đánh dấu cả cuộc chat)" : "Không đánh dấu được nguồn / id này";
+
 /** Mark `items` read through the Work IQ gate `key`. One result per item; every call is in the audit log (openGate). */
 export async function markRead(cfg: HubConfig, key: string, server: MCPServerConfig, items: Pick<BriefItem, "source" | "ref">[], mockPreset?: string) {
   const out: { ref: string; ok: boolean; error?: string }[] = [];
-  const calls = items.map((i) => ({ ref: `${i.source}:${i.ref}`, args: markReadArgs(i) }));
-  for (const c of calls.filter((c) => !c.args)) out.push({ ref: c.ref, ok: false, error: "Không đánh dấu được nguồn / id này" });
+  const calls = items.map((i) => ({ ref: `${i.source}:${i.ref}`, source: i.source, args: markReadArgs(i) }));
+  for (const c of calls.filter((c) => !c.args)) out.push({ ref: c.ref, ok: false, error: NOT_MARKABLE(c.source) });
   const todo = calls.filter((c) => c.args);
   if (!todo.length) return out;
   const gate = await openGate(cfg, key, server, { mockPreset, allow: (tool, args) => decideHubWrite(tool, args).decision === "allow" });
   try {
     for (const c of todo) {
       try {
-        const r = await gate.callTool("do_action", c.args!);
+        let r = await gate.callTool("update_entity", c.args!);
+        // ponytail: jsonBody may have to be JSON text, as its name says; one retry in that form.
+        if (r.isError && /jsonBody/i.test(text(r.content))) r = await gate.callTool("update_entity", { ...c.args!, jsonBody: JSON.stringify(c.args!.jsonBody) });
         out.push(r.isError ? { ref: c.ref, ok: false, error: text(r.content) } : { ref: c.ref, ok: true });
       } catch (e) {
         out.push({ ref: c.ref, ok: false, error: e instanceof Error ? e.message : String(e) });

@@ -123,10 +123,11 @@ test("dev-incident-1: Task values reach cloud-reader; mock Azure serves only the
   }
 });
 
-test("dev-incident-1: mock Work IQ `fetch` answers the unread-mail URL like Graph; code reads every mail from it", async () => {
+test("dev-incident-1: mock Work IQ answers mail and Teams paths like Graph; code reads every unread one; update_entity marks read", async () => {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
-  const { messagesFrom, mailItems, unreadMailUrl } = await import("../packages/core/src/mail.ts");
+  const { CHATS_URL, chatMessagesUrl, commsItems, graphFrom, unreadChats, unreadMailUrls, unreadMessages } = await import("../packages/core/src/comms.ts");
+  const { markReadArgs } = await import("../packages/core/src/gate-client.ts");
   const root = path.resolve(import.meta.dirname, "..");
   const t = loadTasks(TASK_DIR, { drafts: true }).find((x) => x.id === "dev-incident-1")!;
   const dir = mkdtempSync(path.join(tmpdir(), "agenthub-task-"));
@@ -134,15 +135,30 @@ test("dev-incident-1: mock Work IQ `fetch` answers the unread-mail URL like Grap
   const client = new Client({ name: "test", version: "0" });
   const env = { ...(process.env as Record<string, string>), AGENTHUB_FIXTURE_DIR: dir };
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", "tsx", path.join(root, "packages/mock-mcp/src/server.ts"), "workiq"], cwd: root, env }));
+  const fetch = async (url: string) => graphFrom(await client.callTool({ name: "fetch", arguments: { entityUrls: [url] } }));
   try {
     const start = new Date(Date.parse(t.now) - 24 * 3_600_000);
-    const res = await client.callTool({ name: "fetch", arguments: { entityUrls: [unreadMailUrl(start)] } });
-    const items = mailItems(messagesFrom(res)!);
+    const [all, inbox] = await Promise.all(unreadMailUrls(start).map(fetch));
     // m4 is read; the rest are unread and inside the 24 hours.
-    assert.deepEqual(items.map((i) => i.ref), ["m1", "m2", "m3"]);
-    assert.deepEqual([items[0].from, items[0].timestamp, items[0].link], ["Trần E (Customer Success)", "2026-12-02T00:55:00Z", "https://outlook.office.com/mail/id/m1"]);
-    const later = await client.callTool({ name: "fetch", arguments: { entityUrls: [unreadMailUrl(new Date(Date.parse(t.now) - 3_600_000))] } });
-    assert.deepEqual(messagesFrom(later)!.map((m) => m.id), ["m1", "m3"]);
+    assert.deepEqual(all.mail.map((m) => m.id), ["m1", "m2", "m3"]);
+    assert.deepEqual(inbox.mail.map((m) => m.id), ["m1", "m2", "m3"]);
+    const later = await fetch(unreadMailUrls(new Date(Date.parse(t.now) - 3_600_000))[0]);
+    assert.deepEqual(later.mail.map((m) => m.id), ["m1", "m3"]);
+
+    const chats = (await fetch(CHATS_URL)).chats;
+    const unread = unreadChats(chats, start)!;
+    assert.deepEqual(unread.map((c) => [c.topic, c.chatType]), [["Hoàng F (Team Lead) (1:1)", "oneOnOne"], ["Orders On-call (group)", "group"]]);
+    const messages = unreadMessages((await Promise.all(unread.map((c) => fetch(chatMessagesUrl(c.id))))).flatMap((g) => g.messages), chats, start);
+    const items = commsItems(all.mail, messages, chats);
+    assert.deepEqual(items.map((i) => `${i.source}:${i.ref}`), ["outlook:m1", "outlook:m2", "outlook:m3", "teams:t3", "teams:t2", "teams:t1"]);
+    const t1 = items.find((i) => i.ref === "t1")!;
+    assert.deepEqual([t1.from, t1.timestamp, t1.link], ["Azure Monitor (bot)", "2026-12-02T00:25:00Z", "https://teams.microsoft.com/l/message/t1"]);
+
+    // "Đã đọc": the shape Agent Hub sends; do_action without actionUrl fails like the real tool (Work run 14).
+    const ok = (await client.callTool({ name: "update_entity", arguments: markReadArgs({ source: "outlook", ref: "m1" })! })) as { isError?: boolean };
+    assert.ok(!ok.isError);
+    const old = (await client.callTool({ name: "do_action", arguments: { path: "/me/messages/m1", action: "PATCH", body: { isRead: true } } })) as { isError?: boolean; content: { text: string }[] };
+    assert.ok(old.isError && /actionUrl/.test(old.content[0].text));
   } finally {
     await client.close();
   }

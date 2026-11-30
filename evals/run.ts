@@ -40,7 +40,15 @@ if (!tasks.length) {
   process.exit(0);
 }
 
-const cfg = { ...(await loadConfig(root)), runtime: "byok" as const };
+// Org, project, repos and workspaces come only from each Task's `values`, never from .env: Work run 14 found a repo name
+// from the company .env in an eval ref (and in the prompt sent with synthetic data).
+const cfg = {
+  ...(await loadConfig(root)),
+  runtime: "byok" as const,
+  ado: { org: "", project: "" },
+  github: { repos: [] },
+  azure: { subscriptions: [], workspaces: [] },
+};
 const judge = judgeFrom();
 console.log(`▶ eval: ${tasks.length} Task, model=${cfg.model ?? "mặc định"}, judge=${judge.getModelName()}`);
 

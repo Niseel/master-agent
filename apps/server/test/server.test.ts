@@ -270,7 +270,7 @@ test("server: opening a mail card marks it read through the mock Work IQ gate (a
     const { readFileSync, readdirSync } = await import("node:fs");
     const dir = process.env.AGENTHUB_LOG_DIR!;
     const lines = readdirSync(dir).filter((f) => f.startsWith("audit-")).flatMap((f) => readFileSync(path.join(dir, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l));
-    assert.ok(lines.some((l) => l.agent === "hub" && l.tool === "workiq-do_action" && l.decision === "allow" && l.args.path === "/me/messages/m1"));
+    assert.ok(lines.some((l) => l.agent === "hub" && l.tool === "workiq-update_entity" && l.decision === "allow" && l.args.entityUrl === "/me/messages/m1"));
     // A work item card has no mail to mark.
     assert.equal(hub.markRead("ado:1234").queued, 0);
   } finally {

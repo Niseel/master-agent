@@ -345,7 +345,12 @@ export class Hub {
     const { server, problem } = gateConfig(eff, gateKey, g);
     if (!server) throw new HttpError(400, problem ?? "Cổng chưa đủ thông tin");
     const { value } = resolveInputs(server, this.file, this.secrets);
-    for (const i of items) this.pendingReads.add(refOf(i));
+    // A new try clears the last error, so the card shows "Đang đánh dấu…" again (Work run 14: the old error stayed).
+    for (const i of items) {
+      this.pendingReads.add(refOf(i));
+      delete this.readErrors[refOf(i)];
+    }
+    this.emit("reads", this.reads());
     this.reading = this.reading.then(async () => {
       const results = await markRead(eff, gateKey, value, items, g.preset).catch((e: unknown) =>
         items.map((i) => ({ ref: refOf(i), ok: false, error: e instanceof Error ? e.message : String(e) })),

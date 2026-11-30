@@ -57,24 +57,30 @@ export { DENIED_PREFIX } from "./hints.ts";
 
 /** An item id from a source: never a path separator, query or space (the id comes through the model). */
 export const ITEM_ID = /^[A-Za-z0-9._=+-]{1,400}$/;
-const READ_PATH = /^\/me\/(messages|chats\/messages)\/([^/]+)$/;
+const READ_PATH = /^\/me\/messages\/([^/]+)$/;
 
 /**
- * The only write Agent Hub makes, and never through a model: mark one mail / Teams message read in its source when
- * the signed-in user opens its card (Thành, 2026-11-29). Exactly this call on the Work IQ gate; anything else is denied.
- * `tool` is the server-relative name.
+ * The only write Agent Hub makes, and never through a model: mark one mail read in Outlook when the signed-in user
+ * opens its card (Thành, 2026-11-29). Exactly Work IQ `update_entity` { entityUrl: "/me/messages/<id>", jsonBody:
+ * { isRead: true } } (jsonBody also as that JSON text); anything else is denied. Work run 14: `do_action` needs an
+ * `actionUrl` and its description says fields change through `update_entity`. `tool` is the server-relative name.
  */
 export function decideHubWrite(tool: string, args: unknown): { decision: Decision; reason: string } {
   const a = (args ?? {}) as Record<string, unknown>;
-  const body = a.body as Record<string, unknown> | undefined;
-  const id = typeof a.path === "string" ? a.path.match(READ_PATH)?.[2] : undefined;
+  const body = (() => {
+    try {
+      return (typeof a.jsonBody === "string" ? JSON.parse(a.jsonBody) : a.jsonBody) as Record<string, unknown> | undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const id = typeof a.entityUrl === "string" ? a.entityUrl.match(READ_PATH)?.[1] : undefined;
   const ok =
-    tool === "do_action" &&
-    Object.keys(a).sort().join() === "action,body,path" &&
-    a.action === "PATCH" &&
-    !!body && Object.keys(body).join() === "isRead" && body.isRead === true &&
+    tool === "update_entity" &&
+    Object.keys(a).sort().join() === "entityUrl,jsonBody" &&
+    !!body && typeof body === "object" && Object.keys(body).join() === "isRead" && body.isRead === true &&
     !!id && ITEM_ID.test(id);
-  return ok ? { decision: "allow", reason: "Đánh dấu đã đọc khi người dùng mở card" } : { decision: "deny", reason: `Hub chỉ được đánh dấu đã đọc (${tool})` };
+  return ok ? { decision: "allow", reason: "Đánh dấu đã đọc khi người dùng mở card" } : { decision: "deny", reason: `Hub chỉ được đánh dấu mail đã đọc (${tool})` };
 }
 
 /**

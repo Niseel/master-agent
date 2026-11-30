@@ -14,7 +14,10 @@ export type HubEvent =
   | { type: "tool.started"; agent: string; server: string; tool: string; callId: string; args?: unknown }
   | { type: "tool.completed"; callId: string; ok: boolean; error?: string }
   | { type: "usage"; agent?: string; usedAiCredits: number; maxAiCredits: number }
+  /** Agent Hub's own notes on an agent (the "Thông báo" list). */
   | { type: "message"; agent: string; text: string }
+  /** What the model wrote besides its JSON, kept apart from Agent Hub's notes (Work run 14: English text and raw JSON under "Thông báo"). */
+  | { type: "model.text"; agent: string; text: string }
   /** The "Liên quan" step (links.ts): pairs of refs about the same work, checked in summarize(). */
   | { type: "links"; pairs: { a: string; b: string }[] };
 
@@ -53,21 +56,25 @@ export function mapSdkEvent(agent: string, ev: SessionEvent): HubEvent | null {
     case "session.usage_checkpoint":
       // ponytail: assumes 1 AI Credit = 1e9 nano-AIU. [Work] verify against the GitHub billing page.
       return { type: "usage", agent, usedAiCredits: ev.data.totalNanoAiu / 1e9, maxAiCredits: 0 };
-    case "assistant.message":
-      // The structured answer ({"items":...}) arrives as a message too; it is shown from its own event
-      // (agent.result, workitem.result). Found at Work run 11: raw JSON under "Thông báo".
-      return ev.data.content && !isJsonObject(ev.data.content) ? { type: "message", agent, text: ev.data.content } : null;
+    case "assistant.message": {
+      // The answer's JSON ({"items":...}) is shown from its own event (agent.result, workitem.result); only the words
+      // around it are kept. Found at Work runs 11 and 14: raw JSON under "Thông báo".
+      const text = proseOf(ev.data.content ?? "");
+      return text ? { type: "model.text", agent, text } : null;
+    }
     default:
       return null;
   }
 }
 
-function isJsonObject(text: string) {
-  const t = text.trim();
-  if (!t.startsWith("{")) return false;
-  try {
-    return typeof JSON.parse(t) === "object";
-  } catch {
-    return false;
+/** A model message without its ``` blocks and without a JSON object or list that makes up the rest of it. */
+export function proseOf(text: string) {
+  const t = text.replace(/```[\s\S]*?(```|$)/g, "").trim();
+  if (/^[[{]/.test(t)) {
+    try {
+      JSON.parse(t);
+      return "";
+    } catch {}
   }
+  return t.length > 2000 ? `${t.slice(0, 2000)}…` : t;
 }

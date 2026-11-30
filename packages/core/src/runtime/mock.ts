@@ -6,10 +6,14 @@ import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
 import type { HubEvent } from "../events.ts";
 import { LINKER } from "../links.ts";
-import { MAIL_READ_OK, mailItems, mailMergeText, mergeMail, unreadMailUrl } from "../mail.ts";
+import { CHATS_URL, commsItems, mailMergeText, mergeRead, READ_OK, unreadMailUrls } from "../comms.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
 import { DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
+
+/** Mail and Teams messages in fixtures/data/workiq.json (and in eval Tasks). */
+type FixtureMail = { id: string; from: string; subject: string; receivedAt: string; body: string; webLink?: string; isRead?: boolean };
+type FixtureTeams = { id: string; chat: string; from: string; sentAt: string; text: string; webLink?: string; isRead?: boolean };
 
 /** One line of fixtures/scenarios/*.jsonl */
 interface Step {
@@ -97,20 +101,25 @@ export class MockRuntime implements AgentRuntime {
         // Like sdk.ts: comms-reader's unread mail, read directly. The mock reads the Work IQ fixture; its dates are
         // fixed, so the window is not applied here (packages/mock-mcp applies it in byok / eval).
         let answer = parsed.data.items;
-        const mail = agent.prefetchMail ? this.fixture("workiq") : null;
-        if (mail) {
+        const data = agent.prefetchMail ? (this.fixture("workiq") as { mail?: FixtureMail[]; teams?: FixtureTeams[] } | null) : null;
+        if (data) {
           const server = agent.prefetchMail!;
-          const args = { entityUrls: [unreadMailUrl(new Date())] };
           const { decision, reason } = decide(agent, `${server}-fetch`);
-          audit(this.cfg.root, { agent: agent.name, tool: `${server}-fetch`, args, decision, reason });
           if (decision === "allow") {
-            type Mail = { id: string; from: string; subject: string; receivedAt: string; body: string; webLink?: string; isRead?: boolean };
-            const unread = ((mail as { mail?: Mail[] }).mail ?? []).filter((m) => !m.isRead);
-            const base = mailItems(unread.map((m) => ({ id: m.id, subject: m.subject, from: { emailAddress: { name: m.from } }, receivedDateTime: m.receivedAt, bodyPreview: m.body, webLink: m.webLink })));
-            yield { type: "tool.started", agent: agent.name, server, tool: "fetch", callId: `mail-${ev.agent}`, args };
-            yield { type: "tool.completed", callId: `mail-${ev.agent}`, ok: true };
-            yield { type: "message", agent: agent.name, text: MAIL_READ_OK(base.length) };
-            const merged = mergeMail(base, answer);
+            for (const [n, url] of [unreadMailUrls(new Date())[0], CHATS_URL].entries()) {
+              const args = { entityUrls: [url] };
+              audit(this.cfg.root, { agent: agent.name, tool: `${server}-fetch`, args, decision, reason });
+              yield { type: "tool.started", agent: agent.name, server, tool: "fetch", callId: `read-${n}-${ev.agent}`, args };
+              yield { type: "tool.completed", callId: `read-${n}-${ev.agent}`, ok: true };
+            }
+            const mail = (data.mail ?? []).filter((m) => !m.isRead);
+            const teams = (data.teams ?? []).filter((t) => !t.isRead);
+            const base = commsItems(
+              mail.map((m) => ({ id: m.id, subject: m.subject, from: { emailAddress: { name: m.from } }, receivedDateTime: m.receivedAt, bodyPreview: m.body, webLink: m.webLink })),
+              teams.map((t) => ({ id: t.id, createdDateTime: t.sentAt, from: { user: { displayName: t.from } }, body: { content: t.text }, webUrl: t.webLink })),
+            );
+            yield { type: "message", agent: agent.name, text: READ_OK(mail.length, teams.length) };
+            const merged = mergeRead(base, answer, ["outlook", "teams"]);
             const note = mailMergeText(merged.unjudged, merged.unknown);
             if (note) yield { type: "message", agent: agent.name, text: note };
             answer = merged.items;

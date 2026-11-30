@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { MCPServerConfig } from "@microsoft/copilot-sdk";
+import type { Source } from "./brief.ts";
 import type { HubConfig } from "./config.ts";
 
 /** A reader agent: one Copilot session that sees only its own MCP servers and read tools. */
@@ -37,8 +38,10 @@ export interface AgentSpec {
   directRead?: { server: string; tool: string; args: Record<string, unknown> };
   /** Gate key of an ADO server: after the model's answer, read its work items directly to fill their fields (wit.ts). */
   enrichWorkItems?: string;
-  /** Gate key of a Work IQ server: before the model turn, read the window's unread mail directly (mail.ts). */
+  /** Gate key of a Work IQ server: before the model turn, read the window's unread mail directly (comms.ts). */
   prefetchMail?: string;
+  /** Sources this agent reads. With one, an item the model wrote without `source` gets it (brief.ts parseItems). */
+  sources?: Source[];
   model?: string;
   /** Set when config is missing; the runtime reports the agent as failed without starting it. */
   missingConfig?: string;
@@ -59,10 +62,12 @@ export const OUTPUT_RULE =
   "from: tên hiển thị của người gửi (mail, tin nhắn) hoặc người thay đổi / comment gần nhất (work item, PR), không có thì null. " +
   "priority: trường Priority của ADO (1–4), nguồn khác null. dueDate: hạn khi nguồn ghi rõ (ISO), không thì null. " +
   "todos: 2–5 bước cụ thể để xong việc, [] nếu không phải việc cần làm. Liên kết tới mục nguồn khác, dạng <source>:<ref> " +
-  "(PR #87 repo orders trên GitHub -> \"github:orders#87\"; work item 1234 -> \"ado:1234\"): sameAs = mục khác là CÙNG một việc hoặc " +
+  "(PR #87 repo contoso/orders trên GitHub -> \"github:contoso/orders#87\"; work item 1234 -> \"ado:1234\"): sameAs = mục khác là CÙNG một việc hoặc " +
   "cần CÙNG một hành động (mail \"PR !60 chờ bạn review\" và chính PR !60) -> gộp một card; related = mục khác chỉ được nhắc tới " +
   "nhưng cần hành động khác (PO hỏi về story #2101: trả lời PO khác với làm story) -> card riêng có link. " +
   "images: URL http(s) của ảnh trong nội dung gốc. link: URL mở mục gốc. timestamp: lúc mục thay đổi gần nhất (ISO). " +
+  // Work run 14: a code-reader ref named a repo the tool never returned.
+  "ref, link, tên repo / project chỉ lấy từ kết quả tool, không lấy từ ví dụ hay đoán. " +
   "Không có gì đáng báo thì trả { items: [] }: không tạo item rỗng hay item kiểu \"không có gì mới\". " +
   "Lỗi tool (auth, EULA, cấu hình, quyền) KHÔNG phải item: hệ thống tự báo lỗi.";
 
@@ -288,6 +293,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
   return [
     {
       name: "comms-reader",
+      sources: ["outlook", "teams"],
       displayName: "Outlook + Teams",
       description: "Mail và tin nhắn Teams gửi cho bạn",
       todoRule: TODO.comms,
@@ -303,6 +309,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     },
     {
       name: "board-reader",
+      sources: ["ado"],
       displayName: "Azure DevOps Board",
       description: "Work item của sprint hiện tại giao cho bạn, và work item tag tên bạn",
       todoRule: TODO.board,
@@ -323,6 +330,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     },
     {
       name: "adorepo-reader",
+      sources: ["ado"],
       displayName: "ADO Repos + Pipelines",
       description: "Pull request và build trên Azure DevOps",
       todoRule: TODO.adoRepo,
@@ -339,6 +347,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     },
     {
       name: "code-reader",
+      sources: ["github"],
       displayName: "GitHub",
       description: "Pull request, review và workflow run trên GitHub",
       todoRule: TODO.github,
@@ -347,7 +356,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       task:
         `Với các repo: ${cfg.github.repos.join(", ") || "(mọi repo tôi tham gia)"}. ` +
         "Liệt kê (source=github): PR đang chờ tôi review, PR của tôi có comment mới, workflow run fail, trong khoảng thời gian được giao. " +
-        "ref: PR = \"<repo>#<số>\" (ví dụ \"orders#87\"), workflow run = \"<repo>/run/<id>\". " +
+        "ref: PR = \"<owner>/<repo>#<số>\" (ví dụ \"contoso/orders#87\"), workflow run = \"<owner>/<repo>/run/<id>\", owner/repo đúng như tool trả về. " +
         // Found at Work 2026-11-26: the model guessed a `list_workflow_runs` tool, which does not exist.
         "Workflow run: dùng tool `actions_list` với `method: \"list_workflow_runs\"` (không có tool `list_workflow_runs` riêng). " +
         "Chỉ gọi tool có trong danh sách tool của bạn.",
@@ -356,6 +365,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
     },
     {
       name: "cloud-reader",
+      sources: ["azure"],
       displayName: "Azure Monitor",
       description: "Lỗi 4xx / 5xx trong các workspace bạn chỉ định",
       todoRule: TODO.cloud,
@@ -379,7 +389,8 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
         "`monitor_activitylog_list` {subscription, resource-group, resource-name, hours} (bắt buộc resource-name; " +
         "lấy tên resource từ `group_resource_list`; luôn gọi bước này, kể cả khi log query lỗi). " +
         "Lỗi 403 `InsufficientAccessError` là thiếu quyền trên workspace đó: không thử lại, chuyển sang workspace/bước khác. " +
-        "Không chắc tham số thì gọi `monitor` với learn: true một lần.",
+        // Work run 14: the model sent `command: "learn"`, which failed. Every command and parameter it needs is above.
+        "Chỉ dùng 4 command trên, không có command `learn`.",
       mcpServers: { azure: gateServer("azure", cfg) },
       readTools: AZURE_READ,
       missingConfig: gateProblem("azure", cfg),

@@ -28,6 +28,7 @@ export interface ReportSummary {
   usedAiCredits: number;
   durationMs: number;
   previousDate?: string | null;
+  previousAt?: string | null;
   /** Keys of cards with no item in the previous day's brief. */
   newKeys?: string[];
 }
@@ -149,6 +150,8 @@ export interface AgentView {
   hint?: string | null;
   calls: Call[];
   messages: string[];
+  /** What the model wrote besides its JSON (shown folded, apart from Agent Hub's notes). */
+  modelTexts: string[];
 }
 export interface ServerView {
   status: NodeStatus;
@@ -174,8 +177,8 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
   const warnedBy = new Set<string>();
   for (const a of agents) {
     view.agents[a.name] = a.missingConfig
-      ? { status: "needs-action", items: 0, calls: [], messages: [], error: a.missingConfig, hint: hint(a.missingConfig) }
-      : { status: "idle", items: 0, calls: [], messages: [] };
+      ? { status: "needs-action", items: 0, calls: [], messages: [], modelTexts: [], error: a.missingConfig, hint: hint(a.missingConfig) }
+      : { status: "idle", items: 0, calls: [], messages: [], modelTexts: [] };
     for (const s of a.servers) {
       view.servers[s] = { status: "idle", active: 0, calls: 0 };
       view.edges[`${a.name}>${s}`] = { active: 0, error: false };
@@ -247,6 +250,9 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
       case "message":
         if (ev.agent === "orchestrator") view.orchestratorMessages.push(ev.text);
         agent?.messages.push(ev.text);
+        break;
+      case "model.text":
+        agent?.modelTexts.push(ev.text);
         break;
     }
   }

@@ -457,6 +457,12 @@ function Detail({ snap, view, selection }: { snap: Snapshot; view: View; selecti
           <ul className="messages">{av.messages.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </>
       )}
+      {av.modelTexts.length > 0 && (
+        <details className="model-texts">
+          <summary>Lời của model ({av.modelTexts.length})</summary>
+          <ul className="messages">{av.modelTexts.map((m, i) => <li key={i}>{m}</li>)}</ul>
+        </details>
+      )}
     </div>
   );
 }

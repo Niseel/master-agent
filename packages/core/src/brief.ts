@@ -64,25 +64,57 @@ export const BLANK_ITEM: Omit<BriefItem, "source" | "ref" | "title"> = {
   dueDate: null, todos: [], sameAs: [], related: [], phishing: false, images: [], link: null, timestamp: null,
 };
 
+/** The JSON object (or array) in a reply: a ```json block first, else from the first "{" to the last "}". */
+function jsonIn(text: string): unknown {
+  const tries = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
+  tries.push(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1), text.slice(text.indexOf("["), text.lastIndexOf("]") + 1));
+  for (const t of tries) {
+    try {
+      return JSON.parse(t);
+    } catch {}
+  }
+  return null;
+}
+
+const SOURCE_ALIAS: Record<string, Source> = { mail: "outlook", email: "outlook", "azure devops": "ado", azuredevops: "ado", devops: "ado", "azure monitor": "azure" };
+
+/**
+ * One item as a model wrote it, made to fit the schema where the meaning is plain: a missing field gets its blank,
+ * null in a list / text / yes-no field becomes the blank, `ref` 87 becomes "87", priority "2" becomes 2, a step
+ * written as { text } becomes its text, "Outlook" becomes "outlook". A missing source comes from `sourceOf` (Work
+ * run 14: adorepo-reader and code-reader left `source` out, every item was dropped).
+ */
+function loose(x: Record<string, unknown>, sourceOf?: (x: Record<string, unknown>) => Source | undefined): Record<string, unknown> {
+  const o: Record<string, unknown> = { ...BLANK_ITEM, title: "", ref: "" };
+  for (const [k, v] of Object.entries(x)) if (v !== null || !(k in o) || o[k] === null) o[k] = v;
+  const src = typeof o.source === "string" ? o.source.trim().toLowerCase() : "";
+  o.source = (SOURCES as readonly string[]).includes(src) ? src : (SOURCE_ALIAS[src] ?? sourceOf?.(o));
+  if (typeof o.ref === "number") o.ref = String(o.ref);
+  if (typeof o.priority === "string") o.priority = /^\d+$/.test(o.priority.trim()) ? Number(o.priority) : null;
+  for (const k of ["todos", "sameAs", "related", "images"] as const) {
+    if (Array.isArray(o[k])) o[k] = (o[k] as unknown[]).map((t) => (typeof t === "string" ? t : typeof (t as { text?: unknown })?.text === "string" ? (t as { text: string }).text : String(t)));
+  }
+  return o;
+}
+
 /**
  * Items of a reply written as plain text (Work run 13: under the strict response schema the model answered one
- * placeholder item, so the first turn now has no schema). The JSON object in the text, bare or in a ``` block; a
- * missing field gets its blank value, an item still wrong for the schema is counted in `bad`.
- * null = no `{ items: [...] }` in the text, or only wrong items: ask again with the schema.
+ * placeholder item, so no turn has a schema now). Each item is read on its own (`loose`); one still wrong for the
+ * schema is dropped and its wrong fields named in `badFields`, the others are kept (Work run 14: one item without
+ * `source` threw the whole answer away). null = no `{ items: [...] }` (or bare list) in the text at all.
  */
-export function parseItems(text: string): { items: BriefItem[]; bad: number } | null {
-  const raw = (() => {
-    try {
-      return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { items?: unknown };
-    } catch {
-      return null;
-    }
-  })();
-  if (!raw || !Array.isArray(raw.items)) return null;
-  const parsed = raw.items.map((x) => BriefItem.safeParse(x && typeof x === "object" ? { ...BLANK_ITEM, ...x } : x));
-  const items = parsed.flatMap((r) => (r.success ? [r.data] : []));
-  const bad = parsed.length - items.length;
-  return bad && !items.length ? null : { items, bad };
+export function parseItems(text: string, sourceOf?: (x: Record<string, unknown>) => Source | undefined): { items: BriefItem[]; bad: number; badFields: string[] } | null {
+  const raw = jsonIn(text);
+  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { items?: unknown } | null)?.items) ? (raw as { items: unknown[] }).items : null;
+  if (!list) return null;
+  const items: BriefItem[] = [];
+  const badFields = new Set<string>();
+  for (const x of list) {
+    const r = BriefItem.safeParse(x && typeof x === "object" && !Array.isArray(x) ? loose(x as Record<string, unknown>, sourceOf) : x);
+    if (r.success) items.push(r.data);
+    else for (const i of r.error.issues) badFields.add(String(i.path[0] ?? "item"));
+  }
+  return { items, bad: list.length - items.length, badFields: [...badFields] };
 }
 
 /**
@@ -100,6 +132,7 @@ export function dropEmpty(items: BriefItem[]) {
   }
   return { items: kept, dropped: dropped.length, sources: [...new Set(dropped.map((i) => i.source))] };
 }
+export const badItemsText = (n: number, fields: string[]) => `Bỏ ${n} mục sai định dạng${fields.length ? ` (trường ${fields.join(", ")})` : ""}`;
 /** Which sources the dropped items said they came from: enough to tell an agent's placeholder, no content. */
 export const droppedText = (n: number, sources: string[] = []) =>
   `Bỏ ${n} mục rỗng (không có tiêu đề, tóm tắt và ref)${sources.length ? `: nguồn ${sources.join(", ")}` : ""}`;

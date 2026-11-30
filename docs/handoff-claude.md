@@ -1,4 +1,39 @@
-# Bàn giao Work → Home (2026-11-30, lần 13)
+# Bàn giao Work → Home (2026-11-30, lần 14)
+
+> Cho Claude Code ở Home. Chỉ thông tin cấu trúc, không có dữ liệu công ty.
+> Base `f614cee`. Đọc trước: [issues/2026-11-30-work14-bugs.md](issues/2026-11-30-work14-bugs.md);
+> kèm [work-feedback.md](work-feedback.md) mục "2026-11-30 (lần 14)".
+
+## 1. Trạng thái
+
+| Mục | Kết quả |
+|---|---|
+| typecheck / test | xanh / 85/85 |
+| `pnpm wit` | đọc thẳng, 0.00 credit (P1-2 lần 13 đã sửa) |
+| `pnpm workiq-schema` | `do_action` không có `inputSchema`; `get_schema` cần `operationType` |
+| Check việc (2 lượt) | 45.74 / 45.53 credit; mail 1/2, Teams 0/2, board 0/0, Eisenhower 4/4 đúng |
+| Liên quan | hết 400; 1 cặp, sai |
+| Đã đọc | **lỗi** `Missing required argument 'actionUrl'`, lỗi bị cache |
+| Eval | Pass 0/2 (25.47 + 29.04 credit), Nhận đúng việc 0.57 / 0.68 |
+
+## 2. Thay đổi (Work, chưa commit)
+
+| File | Nội dung |
+|---|---|
+| `docs/issues/2026-11-30-work14-bugs.md` | mới |
+| `docs/work-feedback.md` | mục lần 14 |
+| `PLAN.md` | đánh dấu `[Work]` lần 14 |
+| `evals/results/2026-11-30T032545.json` | kết quả eval |
+
+## 3. Việc cho Home (theo thứ tự)
+
+1. **P1-1** `parseItems`: thiếu `source` thì lấy mặc định theo agent; parse từng item, không hỏi lại cả lượt.
+2. **P1-2** Đã đọc: dùng `update_entity` PATCH `isRead` (hoặc truyền `actionUrl`); không cache lỗi; `workiq-schema` thêm `operationType`.
+3. **P2**: mail chỉ Inbox, Teams đọc thẳng, cảnh báo board 0 mục, cloud-reader `learn`, `ref` lạ của code-reader, Thông báo lẫn chữ model, Liên quan sai, header "N mới", CSS in. Xem file issue.
+
+---
+
+# (lưu) Bàn giao Work → Home (2026-11-30, lần 13)
 
 > Cho Claude Code ở Home. Chỉ thông tin cấu trúc, không có dữ liệu công ty.
 > Base `92b3f36`. Đọc kèm: [issues/2026-11-30-work13-bugs.md](issues/2026-11-30-work13-bugs.md) (đọc trước),
