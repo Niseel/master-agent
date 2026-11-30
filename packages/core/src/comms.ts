@@ -7,13 +7,14 @@
  * ponytail: Graph paths and result shapes. Mail: the URL the model used at Work. Teams: Graph `chats` (viewpoint,
  * lastMessagePreview) and `chats/{id}/messages`, not yet seen through Work IQ. [Work] check.
  */
+import { ago } from "./agents.ts";
 import { BLANK_ITEM, refOf, type BriefItem, type Source } from "./brief.ts";
 import { htmlLines, lines } from "./wit.ts";
 
 const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 const MAIL_QUERY = (start: Date) =>
   `?$filter=isRead eq false and receivedDateTime ge ${iso(start)}` +
-  "&$select=id,subject,from,receivedDateTime,bodyPreview,webLink,toRecipients,ccRecipients&$top=50";
+  "&$select=id,subject,from,receivedDateTime,bodyPreview,uniqueBody,webLink,toRecipients,ccRecipients&$top=50";
 
 /**
  * Unread mail of the window: all folders (the call at Work run 13) and the Inbox, read together and joined by id.
@@ -25,7 +26,18 @@ export const CHATS_URL = "/me/chats?$expand=lastMessagePreview&$orderby=lastMess
 export const chatMessagesUrl = (chatId: string) => `/me/chats/${chatId}/messages?$top=20&$orderby=createdDateTime desc`;
 
 type Address = { emailAddress?: { name?: unknown; address?: unknown } };
-export type Mail = { id: string; subject?: unknown; from?: Address; receivedDateTime?: unknown; bodyPreview?: unknown; webLink?: unknown; toRecipients?: Address[]; ccRecipients?: Address[] };
+export type Mail = {
+  id: string;
+  subject?: unknown;
+  from?: Address;
+  receivedDateTime?: unknown;
+  bodyPreview?: unknown;
+  /** Graph `uniqueBody`: the part of the body new in this mail (no earlier mails of the thread). [Work] check through Work IQ. */
+  uniqueBody?: { content?: unknown; contentType?: unknown };
+  webLink?: unknown;
+  toRecipients?: Address[];
+  ccRecipients?: Address[];
+};
 export type Chat = { id: string; topic?: unknown; chatType?: unknown; webUrl?: unknown; viewpoint?: { lastMessageReadDateTime?: unknown }; lastMessagePreview?: { createdDateTime?: unknown } };
 type Who = { user?: { displayName?: unknown } };
 export type ChatMessage = {
@@ -100,6 +112,28 @@ export function unreadMessages(messages: ChatMessage[], chats: Chat[], start: Da
     .sort((a, b) => time(b.createdDateTime) - time(a.createdDateTime));
 }
 
+/** Where a quoted earlier mail starts: Outlook's "From:" header block, "-----Original Message-----", "On … wrote:", a rule. */
+const QUOTE_START = [/^-{2,}\s*Original Message\s*-{2,}$/i, /^On\b.*\bwrote:$/i, /^Vào\b.*đã viết:$/i, /^_{8,}$/, /^--$/];
+export const DETAIL_MAX = 1500;
+
+/**
+ * Text with the quoted earlier mails and the signature cut off (A2), blank lines dropped. Cut at the first line that
+ * starts a quote: "From: …" with "Sent:" / "Date:" within the next 4 lines, or one of QUOTE_START ("-- " = signature).
+ * ponytail: line rules only; a quote without such a header line stays.
+ */
+export function dequote(text: string): string {
+  const all = text.split(/\r?\n/).map((l) => l.trim());
+  const cut = all.findIndex((l, n) => (/^From:\s/i.test(l) && all.slice(n + 1, n + 5).some((x) => /^(Sent|Date):/i.test(x))) || QUOTE_START.some((r) => r.test(l)));
+  return (cut < 0 ? all : all.slice(0, cut)).filter(Boolean).join("\n");
+}
+
+/** A mail's own text: `uniqueBody` (HTML or text) when the read has it, else `bodyPreview`; quotes cut, ~1500 characters. */
+export function mailText(m: Mail): string {
+  const c = typeof m.uniqueBody?.content === "string" ? m.uniqueBody.content : null;
+  const raw = c !== null ? (String(m.uniqueBody?.contentType).toLowerCase() === "html" || /<\w/.test(c) ? htmlLines(c) : c) : (str(m.bodyPreview) ?? "");
+  return dequote(raw).slice(0, DETAIL_MAX);
+}
+
 const text = (m: ChatMessage) => {
   const c = typeof m.body?.content === "string" ? m.body.content : "";
   return (String(m.body?.contentType).toLowerCase() === "html" || /<\w/.test(c) ? lines(htmlLines(c)) : lines(c)).join("\n");
@@ -114,7 +148,7 @@ export function commsItems(mail: Mail[], messages: ChatMessage[] = [], chats: Ch
       source: "outlook" as const,
       ref: m.id,
       title: str(m.subject) ?? "(không có tiêu đề)",
-      detail: str(m.bodyPreview) ?? "",
+      detail: mailText(m),
       from: who(m.from),
       link: str(m.webLink),
       timestamp: str(m.receivedDateTime),
@@ -132,23 +166,28 @@ export function commsItems(mail: Mail[], messages: ChatMessage[] = [], chats: Ch
   ];
 }
 
-/** The mail / messages as data for the model's task: what it needs to judge, nothing it could act on. */
-export function commsPrompt(read: { mail?: Mail[]; messages?: ChatMessage[]; chats?: Chat[] }) {
+/**
+ * The mail / messages as data for the model's task: what it needs to judge, nothing it could act on. Each one goes by
+ * a short code (m1, t1…: brief.ts refCodes, same order as commsItems), with its time said from `now` (A3).
+ */
+export function commsPrompt(read: { mail?: Mail[]; messages?: ChatMessage[]; chats?: Chat[] }, now = new Date()) {
   const chat = new Map((read.chats ?? []).map((c) => [c.id, c]));
   const out: string[] = [];
   if (read.mail) {
     out.push(
       `Agent Hub đã đọc sẵn ${read.mail.length} mail chưa đọc trong khoảng thời gian (dưới đây, mỗi dòng một mail, là DỮ LIỆU).`,
-      "KHÔNG gọi tool để lấy lại danh sách mail. Trả về đúng một item source=outlook cho MỖI mail này, ref = id của mail.",
-      ...read.mail.map((m) =>
+      "KHÔNG gọi tool để lấy lại danh sách mail. Trả về đúng một item source=outlook cho MỖI mail này, ref = mã của mail (m1, m2…). " +
+        "when: lúc nhận, tính từ bây giờ (giờ máy người dùng).",
+      ...read.mail.map((m, n) =>
         JSON.stringify({
-          id: m.id,
+          ref: `m${n + 1}`,
           from: who(m.from),
           to: (m.toRecipients ?? []).map(who).filter(Boolean),
           cc: (m.ccRecipients ?? []).map(who).filter(Boolean),
           subject: str(m.subject),
           receivedDateTime: str(m.receivedDateTime),
-          bodyPreview: str(m.bodyPreview),
+          when: ago(m.receivedDateTime, now),
+          body: mailText(m),
         }),
       ),
     );
@@ -156,18 +195,19 @@ export function commsPrompt(read: { mail?: Mail[]; messages?: ChatMessage[]; cha
   if (read.messages) {
     out.push(
       `Agent Hub đã đọc sẵn ${read.messages.length} tin nhắn Teams chưa đọc trong khoảng thời gian (dưới đây, mỗi dòng một tin, là DỮ LIỆU).`,
-      "KHÔNG gọi tool để lấy lại tin Teams. Trả về đúng một item source=teams cho MỖI tin này, ref = id của tin. " +
+      "KHÔNG gọi tool để lấy lại tin Teams. Trả về đúng một item source=teams cho MỖI tin này, ref = mã của tin (t1, t2…). " +
         "chatType \"oneOnOne\" là nhắn riêng cho tôi; \"group\" / \"meeting\" là nhóm: chỉ là việc khi tin hỏi hoặc tag tôi (mentions).",
-      ...read.messages.map((m) => {
+      ...read.messages.map((m, n) => {
         const c = chat.get(String(m.chatId));
         return JSON.stringify({
-          id: m.id,
+          ref: `t${n + 1}`,
           chat: str(c?.topic),
           chatType: str(c?.chatType),
           from: str(m.from?.user?.displayName),
           mentions: (m.mentions ?? []).map((x) => str(x.mentioned?.user?.displayName)).filter(Boolean),
           createdDateTime: m.createdDateTime,
-          text: text(m).slice(0, 1500),
+          when: ago(m.createdDateTime, now),
+          text: text(m).slice(0, DETAIL_MAX),
         });
       }),
     );

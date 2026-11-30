@@ -58,6 +58,32 @@ export type AgentResult = z.infer<typeof AgentResult>;
 /** `<source>:<ref>`: the item's identity across runs and across sources. */
 export const refOf = (i: Pick<BriefItem, "source" | "ref">) => `${i.source}:${i.ref.trim()}`;
 
+/** Prefix of the short codes per source (A1): `m1` mail, `t1` Teams message, `w1` work item. */
+const CODE_PREFIX: Partial<Record<Source, string>> = { outlook: "m", teams: "t", ado: "w" };
+
+/**
+ * Short codes the model sees in place of long ids (a Graph id is ~150 characters; a model copying it back is where
+ * refs went wrong). Numbered per prefix in the items' order, so a prompt that lists the same items in the same order
+ * shows the same codes.
+ */
+export function refCodes(items: Pick<BriefItem, "source" | "ref">[]): Map<string, Pick<BriefItem, "source" | "ref">> {
+  const n: Record<string, number> = {};
+  return new Map(
+    items.map((i) => {
+      const p = CODE_PREFIX[i.source] ?? i.source;
+      n[p] = (n[p] ?? 0) + 1;
+      return [`${p}${n[p]}`, i];
+    }),
+  );
+}
+
+/** The model's items with a short code turned back into the real source and id; a real id stays as it is. */
+export const fromCodes = (items: BriefItem[], codes: Map<string, Pick<BriefItem, "source" | "ref">>) =>
+  items.map((i) => {
+    const b = codes.get(i.ref.trim().toLowerCase());
+    return b ? { ...i, source: b.source, ref: b.ref } : i;
+  });
+
 /** Every field of an item but the ones a model must write: what a loose reply or a mail read in code starts from. */
 export const BLANK_ITEM: Omit<BriefItem, "source" | "ref" | "title"> = {
   summary: "", detail: "", isTodo: false, important: false, urgent: false, from: null, reason: "", priority: null,

@@ -80,3 +80,30 @@ Mọi lệnh chạy với `$env:AGENTHUB_RUNTIME = "copilot"` trừ khi ghi khá
 - Không sửa code. Không dùng `approveAll`, không đổi `security.ts`, quyền, danh tính.
 - Không commit `.env`, `logs/`, `reports/` (cả `brief-*.json`, `cards-state.json`, `read-marks.json`), `agenthub.local.json`,
   `apps/web/dist/`, token.
+
+## 4. Lần 16 (sau lần 15, chạy cùng lượt được): mã ngắn, bỏ trích dẫn, board đọc bằng code
+
+Home đã sửa (mock + test SDK giả, 93 test xanh; không đổi quyền ghi):
+
+- Model thấy mã ngắn (`m1`, `t1`, `w1`) thay cho id dài; code đổi về id thật.
+- Mail đọc thẳng xin thêm `uniqueBody` (`$select`); code bỏ phần thư cũ được trích dẫn và chữ ký. Không có `uniqueBody` thì dùng `bodyPreview` như cũ.
+- Mỗi mail / tin / work item đưa model có giờ tương đối ("cách 35 phút", "hôm qua 16:10").
+- **board-reader đọc board bằng code** trước lượt model: `wit_query` `{action: "wiql", wiql, project}` hai lần (việc giao cho tôi chưa xong;
+  `@RecentMentions` trong khoảng) rồi `wit_work_item` `get_batch`. Tên tham số `wit_query` đoán theo mock.
+- Tool `eval`, `do`, `confirm`, `api`, `open`, `read`, `tabs` bị khoá theo tên. Catalog có "Trình duyệt đã đăng nhập (MCP)". Cổng tự tạo có ô
+  "Tool kiểm sức khoẻ": tab Đăng nhập gọi tool đó (0 credit). Ở Work không cần cắm cổng này.
+
+Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
+
+1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (93 test). Đỏ thì dừng, chép tên test + dòng lỗi.
+2. `corepack pnpm dashboard`, khoảng "24 giờ qua", đủ 5 agent, **Chạy**. Ghi vào work-feedback mục "lần 16":
+   - **Azure DevOps Board**, tab Chi tiết, Thông báo: có dòng "Đọc thẳng N work item bằng WIQL (M có comment tag bạn; …)" không, hay
+     "Không đọc thẳng được board (WIQL): để model đọc". Mục Tool đã gọi: hai lời gọi `ado/wit_query` và một `ado/wit_work_item` ✓ hay ✗
+     (✗ thì chép dòng lỗi, đã xoá dữ liệu thật). Trong `logs/audit-<ngày>.jsonl`, dòng `board-reader` `ado-wit_query`: tên các khoá trong `args`
+     (không chép giá trị);
+   - N so với số work item mở giao cho bạn trên board (chỉ số); số card board; credit board-reader (so với lần 15);
+   - **Outlook + Teams**: card mail có còn phần thư cũ ("From: … Sent: …", "-----Original Message-----") trong nội dung gốc không (có / không, số card);
+     trong `logs/audit-<ngày>.jsonl` dòng `workiq-fetch` thành công: có lỗi nào nhắc `uniqueBody` không;
+   - Work IQ có trả `uniqueBody` không: mở chi tiết 1 card mail dài, nội dung gốc dài hơn ~255 ký tự là có (ghi có / không, không chép nội dung);
+   - số card mail / Teams / board không có ô Eisenhower đúng hoặc ghi "Model không chấm mục này" (chỉ số).
+3. Ghi kết quả vào `docs/work-feedback.md` mục "lần 16", dòng `[Work] Lần 16` trong `PLAN.md`; lỗi mới vào `docs/issues/`. Commit, push (chỉ `docs/`, `PLAN.md`).

@@ -34,6 +34,8 @@ export const Gate = z.object({
   tools: z.array(z.string().max(200)).max(300).optional(),
   /** Microsoft gates: own az profile dir (absolute path), when this gate signs in as another account. */
   account: z.string().max(500).optional(),
+  /** Custom gates: a read tool with no parameters that tells whether the gate works (C2); called on the sign-in tab, no AI Credits. */
+  healthTool: z.string().max(200).optional(),
 });
 export type Gate = z.infer<typeof Gate>;
 
@@ -204,6 +206,7 @@ export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
         // Enrich through this agent's own ADO gate (its key may not be "ado").
         enrichWorkItems: base?.enrichWorkItems ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
         prefetchMail: base?.prefetchMail ? e.servers.find((k) => file.servers[k]?.preset === "workiq") : undefined,
+        prefetchBoard: base?.prefetchBoard ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
         missingConfig: [...new Set([...problems, ...(base?.missingConfig ? [base.missingConfig] : [])])].join("; ") || undefined,
       } satisfies AgentSpec;
     });
@@ -316,6 +319,27 @@ const KINDS: Omit<GateKind, "tools">[] = [
   },
 ];
 export const GATE_KINDS: GateKind[] = KINDS.map((k) => ({ ...k, tools: GATE_TOOLS[k.preset] }));
+
+/**
+ * Ready-made custom gates for the catalog: the user fills the command, tools are ticked already. "browser": an MCP
+ * server the user runs on a browser that is signed in to their mail and chat (kept outside this repo, optional).
+ * Only its read tools are ticked; its tools that act as the user are locked by name (security.ts lockedByName).
+ */
+export const GATE_TEMPLATES: { id: string; label: string; description: string; gate: Gate }[] = [
+  {
+    id: "browser",
+    label: "Trình duyệt đã đăng nhập (MCP)",
+    description: "MCP server bạn tự chạy trên trình duyệt đã đăng nhập mail và chat. Điền lệnh chạy; chỉ tool đọc được tick, tool thao tác thay bạn bị khoá.",
+    gate: {
+      type: "stdio",
+      label: "Trình duyệt đã đăng nhập (MCP)",
+      command: "",
+      args: [],
+      tools: ["mail", "mail_read", "chats", "chat", "status"],
+      healthTool: "status",
+    },
+  },
+];
 
 /** Built-in agents for the catalog: which gate kinds each needs. */
 export function agentKinds(cfg: HubConfig) {

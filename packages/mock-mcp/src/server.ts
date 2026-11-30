@@ -63,6 +63,8 @@ if (kind === "workiq") {
     ccRecipients: m.cc ? m.cc.split(/;\s*/).map(address) : [],
     receivedDateTime: m.receivedAt,
     bodyPreview: m.body.slice(0, 255),
+    // Graph `uniqueBody` (asked in $select since A2): the mail's own part. ponytail: the fixture body has no quoted thread.
+    uniqueBody: { contentType: "text", content: m.body },
     webLink: m.webLink,
     isRead: m.isRead ?? false,
   });
@@ -413,8 +415,17 @@ if (kind === "workiq") {
     { description: "Dismiss an alert", inputSchema: { id: z.string() } },
     async () => json({ error: NEVER }),
   );
+} else if (kind === "browser") {
+  // A browser-session MCP (an optional gate the user runs themselves): only what Agent Hub's tests need. `status` is
+  // the gate's health check (C2, no model turn); `eval` stands for the tools that are locked by name (security.ts).
+  server.registerTool(
+    "status",
+    { description: "Browser session status", inputSchema: {}, annotations: readOnly },
+    async () => json({ ok: true, browser: "connected", signedIn: ["mail", "chat"], tabs: 2 }),
+  );
+  server.registerTool("eval", { description: "Run JavaScript in a page", inputSchema: { code: z.string() } }, async () => json({ error: NEVER }));
 } else {
-  console.error("Usage: server.ts workiq|ado|azure");
+  console.error("Usage: server.ts workiq|ado|azure|github|browser");
   process.exit(1);
 }
 

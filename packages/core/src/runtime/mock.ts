@@ -2,13 +2,16 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { AgentResult, dropEmpty, droppedText } from "../brief.ts";
+import { windowDays } from "../agents.ts";
+import { AgentResult, dropEmpty, droppedText, fromCodes, refCodes } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
 import type { HubEvent } from "../events.ts";
 import { LINKER } from "../links.ts";
 import { CHATS_URL, commsItems, mailMergeText, mergeRead, READ_OK, unreadMailUrls } from "../comms.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
-import { DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
+import {
+  BOARD_READ_OK, boardItems, boardWiql, boardWorkItems, DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom,
+} from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
 
 /** Mail and Teams messages in fixtures/data/workiq.json (and in eval Tasks). */
@@ -31,7 +34,7 @@ export class MockRuntime implements AgentRuntime {
   private stopped = false;
   constructor(private cfg: HubConfig) {}
 
-  async *run({ agents, scenario }: RunInput): AsyncIterable<HubEvent> {
+  async *run({ agents, scenario, window }: RunInput): AsyncIterable<HubEvent> {
     const file = path.join(this.cfg.root, "fixtures/scenarios", `${scenario ?? this.cfg.scenario}.jsonl`);
     const steps: Step[] = readFileSync(file, "utf8")
       .split("\n")
@@ -115,14 +118,51 @@ export class MockRuntime implements AgentRuntime {
             const mail = (data.mail ?? []).filter((m) => !m.isRead);
             const teams = (data.teams ?? []).filter((t) => !t.isRead);
             const base = commsItems(
-              mail.map((m) => ({ id: m.id, subject: m.subject, from: { emailAddress: { name: m.from } }, receivedDateTime: m.receivedAt, bodyPreview: m.body, webLink: m.webLink })),
+              mail.map((m) => ({
+                id: m.id,
+                subject: m.subject,
+                from: { emailAddress: { name: m.from } },
+                receivedDateTime: m.receivedAt,
+                bodyPreview: m.body.slice(0, 255),
+                uniqueBody: { contentType: "text", content: m.body },
+                webLink: m.webLink,
+              })),
               teams.map((t) => ({ id: t.id, createdDateTime: t.sentAt, from: { user: { displayName: t.from } }, body: { content: t.text }, webUrl: t.webLink })),
             );
             yield { type: "message", agent: agent.name, text: READ_OK(mail.length, teams.length) };
-            const merged = mergeRead(base, answer, ["outlook", "teams"]);
+            // The scenario answers with real ids; a short code (m1, t1) maps back the same way as in sdk.ts.
+            const merged = mergeRead(base, fromCodes(answer, refCodes(base)), ["outlook", "teams"]);
             const note = mailMergeText(merged.unjudged, merged.unknown);
             if (note) yield { type: "message", agent: agent.name, text: note };
             answer = merged.items;
+          }
+        }
+        // Like sdk.ts: board-reader's work items, read with fixed WIQL. The mock ADO answers every fixture work item to any
+        // WIQL, so the mock reads them all; the window only sets the WIQL text.
+        const board = agent.prefetchBoard ? boardWorkItems(this.fixture("ado")) : [];
+        if (board.length) {
+          const server = agent.prefetchBoard!;
+          const wiql = boardWiql(windowDays(window ?? "24h"));
+          const calls = [
+            ["wit_query", { action: "wiql", wiql: wiql.assigned }],
+            ["wit_query", { action: "wiql", wiql: wiql.mentioned }],
+            ["wit_work_item", { action: "get_batch", ids: board.map((w) => w.id) }],
+          ] as const;
+          if (calls.every(([tool]) => decide(agent, `${server}-${tool}`).decision === "allow")) {
+            for (const [n, [tool, args]] of calls.entries()) {
+              audit(this.cfg.root, { agent: agent.name, tool: `${server}-${tool}`, args, decision: "allow", reason: "Trong allowlist" });
+              yield { type: "tool.started", agent: agent.name, server, tool, callId: `board-${n}-${ev.agent}`, args };
+              yield { type: "tool.completed", callId: `board-${n}-${ev.agent}`, ok: true };
+            }
+            yield { type: "message", agent: agent.name, text: BOARD_READ_OK(board.length, 0) };
+            const base = boardItems(board);
+            const merged = mergeRead(base, fromCodes(answer, refCodes(base)), ["ado"]);
+            const note = mailMergeText(merged.unjudged, merged.unknown);
+            if (note) yield { type: "message", agent: agent.name, text: note };
+            const { items, dropped, sources } = dropEmpty(merged.items);
+            if (dropped) yield { type: "message", agent: ev.agent, text: droppedText(dropped, sources) };
+            yield { ...ev, items: enrichFromWorkItems(items, board) };
+            continue;
           }
         }
         const { items, dropped, sources } = dropEmpty(answer);

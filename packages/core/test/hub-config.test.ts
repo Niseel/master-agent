@@ -94,3 +94,12 @@ test("shared rules: the Orchestrator's values reach every agent prompt; empty = 
     assert.match(a.prompt, /Người gửi bỏ qua .*: Jira/, a.name);
   }
 });
+
+test("buildAgents: the board's direct read goes through the agent's own ADO gate (C1)", async () => {
+  const c = await cfg();
+  const file = HubFile.parse({ servers: { ado2: { preset: "ado" } }, agents: { "board-reader": { preset: "board-reader", servers: ["ado2"] } } });
+  const [board] = buildAgents(c, file);
+  assert.equal(board.prefetchBoard, "ado2");
+  assert.ok(board.readTools.includes("ado2-wit_query") && board.readTools.includes("ado2-wit_work_item"));
+  assert.equal(buildAgents(c, defaultHubFile(c)).find((a) => a.name === "adorepo-reader")!.prefetchBoard, undefined);
+});

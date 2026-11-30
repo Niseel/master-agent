@@ -66,6 +66,8 @@ export interface ConfigView {
   /** agenthub.local.json did not parse; the built-in setup runs. */
   error: string | null;
   gateKinds: GateKind[];
+  /** Ready-made custom gates (hub-config GATE_TEMPLATES), e.g. a browser-session MCP. */
+  gateTemplates?: { id: string; label: string; description: string; gate: Gate }[];
   agentKinds: AgentKind[];
   /** Shared rules used when the user has not written their own. */
   defaultRules: { important: string; urgent: string };
@@ -79,6 +81,7 @@ export interface ConfigView {
 export type CatalogItem =
   | { kind: "gate"; preset: string }
   | { kind: "gate"; catalog: string }
+  | { kind: "gate"; template: string; gate: Gate }
   | { kind: "gate"; custom: "stdio" | "http" }
   | { kind: "agent"; preset: string }
   | { kind: "agent"; custom: true };
@@ -100,6 +103,9 @@ export function addToConfig(file: HubFile, item: CatalogItem, agentKinds: AgentK
     if ("preset" in item) {
       gate = { preset: item.preset as Gate["preset"] };
       base = item.preset;
+    } else if ("template" in item) {
+      gate = structuredClone(item.gate);
+      base = item.template;
     } else if ("catalog" in item) {
       gate = next.catalog[item.catalog];
       base = item.catalog;
