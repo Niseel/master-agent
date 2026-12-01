@@ -56,6 +56,7 @@ pnpm install
 pnpm test         # gate, allowlist, mapper event, schema, mock MCP, mock end-to-end (audit vào thư mục tạm)
 pnpm brief        # runtime mock, phát lại fixtures/scenarios/brief-ok.jsonl
 pnpm dashboard    # build giao diện rồi mở http://127.0.0.1:4317 (runtime theo AGENTHUB_RUNTIME, mặc định mock)
+pnpm demo         # bản demo M1: runtime mock, dữ liệu tự tạo, thư mục tạm, chạy sẵn một lượt check việc
 pnpm wit 1234     # đọc đủ trường work item 1234 (mock)
 pnpm eval --drafts  # chạy eval trên Task nháp: tốn quota model (byok), judge theo AGENTHUB_JUDGE
 pnpm hub          # chỉ server (dùng bản build sẵn trong apps/web/dist)
