@@ -236,6 +236,11 @@ test("browser-session MCP: tools that act as the user are locked by exact name, 
     assert.equal(lockedByName(t), false, t);
   }
   assert.ok(looksLikeWrite("browser-mail_send") && looksLikeWrite("chat_send"), "sends stay writes");
+  // Playwright-style browser MCPs (review of run 16): every browser_* tool, server-relative or prefixed.
+  for (const t of ["browser_click", "browser_type", "browser_navigate", "browser_evaluate", "browser_fill_form", "browser_press_key", "browser_snapshot", "pw-browser_click"]) {
+    assert.ok(lockedByName(t), t);
+  }
+  assert.equal(lockedByName("wit_get_work_item_type"), false);
   const browser = GATE_TEMPLATES.find((t) => t.id === "browser")!.gate;
   assert.deepEqual(gateTools(browser), ["mail", "mail_read", "chats", "chat", "status"]);
   assert.deepEqual(gateTools({ ...browser, tools: [...browser.tools!, "eval", "open", "read", "tabs", "api", "do", "confirm", "chat_send"] }), ["mail", "mail_read", "chats", "chat", "status"], "a hand-edited file cannot tick them");

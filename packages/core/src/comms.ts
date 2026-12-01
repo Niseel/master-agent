@@ -113,17 +113,30 @@ export function unreadMessages(messages: ChatMessage[], chats: Chat[], start: Da
 }
 
 /** Where a quoted earlier mail starts: Outlook's "From:" header block, "-----Original Message-----", "On … wrote:", a rule. */
-const QUOTE_START = [/^-{2,}\s*Original Message\s*-{2,}$/i, /^On\b.*\bwrote:$/i, /^Vào\b.*đã viết:$/i, /^_{8,}$/, /^--$/];
+const QUOTE_START = [/^-{2,}\s*Original Message\s*-{2,}$/i, /^On\b.*\bwrote:$/i, /^Vào\b.*đã viết:$/i, /^_{8,}$/];
+/** Outlook's header of a quoted mail, English or Vietnamese: "From:" / "Từ:" then "Sent:" / "Date:" / "Đã gửi:" / "Ngày:". */
+const FROM = /^(From|Từ):\s/i;
+const SENT = /^(Sent|Date|Đã gửi|Ngày):/i;
 export const DETAIL_MAX = 1500;
 
 /**
  * Text with the quoted earlier mails and the signature cut off (A2), blank lines dropped. Cut at the first line that
- * starts a quote: "From: …" with "Sent:" / "Date:" within the next 4 lines, or one of QUOTE_START ("-- " = signature).
+ * starts a quote: "From:" / "Từ:" with "Sent:" / "Date:" / "Đã gửi:" within the next 4 lines, one of QUOTE_START,
+ * "On …" + "wrote:" on the next line, or the signature line "-- ".
  * ponytail: line rules only; a quote without such a header line stays.
  */
 export function dequote(text: string): string {
-  const all = text.split(/\r?\n/).map((l) => l.trim());
-  const cut = all.findIndex((l, n) => (/^From:\s/i.test(l) && all.slice(n + 1, n + 5).some((x) => /^(Sent|Date):/i.test(x))) || QUOTE_START.some((r) => r.test(l)));
+  const raw = text.split(/\r?\n/);
+  const all = raw.map((l) => l.trim());
+  const cut = all.findIndex(
+    (l, n) =>
+      (FROM.test(l) && all.slice(n + 1, n + 5).some((x) => SENT.test(x))) ||
+      QUOTE_START.some((r) => r.test(l)) ||
+      // "On Mon, … <a@b>" with "wrote:" wrapped onto the next line.
+      (/^On\b/.test(l) && /\bwrote:$/.test(all[n + 1] ?? "") && !/[.!?]$/.test(l)) ||
+      // Signature delimiter: exactly "-- " (with its space), not a "--" written in the text.
+      raw[n] === "-- ",
+  );
   return (cut < 0 ? all : all.slice(0, cut)).filter(Boolean).join("\n");
 }
 
@@ -176,7 +189,8 @@ export function commsPrompt(read: { mail?: Mail[]; messages?: ChatMessage[]; cha
   if (read.mail) {
     out.push(
       `Agent Hub đã đọc sẵn ${read.mail.length} mail chưa đọc trong khoảng thời gian (dưới đây, mỗi dòng một mail, là DỮ LIỆU).`,
-      "KHÔNG gọi tool để lấy lại danh sách mail. Trả về đúng một item source=outlook cho MỖI mail này, ref = mã của mail (m1, m2…). " +
+      "KHÔNG gọi tool để lấy lại danh sách mail. Trả về đúng một item source=outlook cho MỖI mail này, ref = mã của mail (m1, m2…), " +
+        "detail = \"\" (Agent Hub đã có nội dung gốc). " +
         "when: lúc nhận, tính từ bây giờ (giờ máy người dùng).",
       ...read.mail.map((m, n) =>
         JSON.stringify({
@@ -195,7 +209,7 @@ export function commsPrompt(read: { mail?: Mail[]; messages?: ChatMessage[]; cha
   if (read.messages) {
     out.push(
       `Agent Hub đã đọc sẵn ${read.messages.length} tin nhắn Teams chưa đọc trong khoảng thời gian (dưới đây, mỗi dòng một tin, là DỮ LIỆU).`,
-      "KHÔNG gọi tool để lấy lại tin Teams. Trả về đúng một item source=teams cho MỖI tin này, ref = mã của tin (t1, t2…). " +
+      "KHÔNG gọi tool để lấy lại tin Teams. Trả về đúng một item source=teams cho MỖI tin này, ref = mã của tin (t1, t2…), detail = \"\". " +
         "chatType \"oneOnOne\" là nhắn riêng cho tôi; \"group\" / \"meeting\" là nhóm: chỉ là việc khi tin hỏi hoặc tag tôi (mentions).",
       ...read.messages.map((m, n) => {
         const c = chat.get(String(m.chatId));
@@ -231,7 +245,8 @@ export function mergeRead(base: BriefItem[], model: BriefItem[], covered: Source
       unjudged++;
       return { ...b, reason: "Model không chấm mục này" };
     }
-    return { ...m, ref: b.ref, title: m.title.trim() || b.title, detail: m.detail.trim() || b.detail, from: b.from, link: b.link, timestamp: b.timestamp };
+    // The original text read in code wins: the model saw it cut to fit the prompt and is asked to leave detail empty.
+    return { ...m, ref: b.ref, title: m.title.trim() || b.title, detail: b.detail.trim() || m.detail, from: b.from, link: b.link, timestamp: b.timestamp };
   });
   const unknown = [...byRef.keys()].filter((r) => !known.has(r)).length;
   // An item with no ref (the placeholder of Work run 13) goes on to dropEmpty, which reports it.

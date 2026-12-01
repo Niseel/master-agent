@@ -10,7 +10,8 @@ import { LINKER } from "../links.ts";
 import { CHATS_URL, commsItems, mailMergeText, mergeRead, READ_OK, unreadMailUrls } from "../comms.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
 import {
-  BOARD_READ_OK, boardItems, boardWiql, boardWorkItems, DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom,
+  BOARD_READ_OK, boardItems, boardWiql, boardWorkItems, DIRECT_READ_OK, ENRICH_OK, enrichFromWorkItems, isClosed, sprintFilter, sprintsFrom, WORK_ITEM_FIELDS,
+  WorkItem, workItemFrom, workItemIds, workItemsFrom,
 } from "../wit.ts";
 import type { AgentRuntime, RunInput } from "./index.ts";
 
@@ -139,14 +140,16 @@ export class MockRuntime implements AgentRuntime {
         }
         // Like sdk.ts: board-reader's work items, read with fixed WIQL. The mock ADO answers every fixture work item to any
         // WIQL, so the mock reads them all; the window only sets the WIQL text.
-        const board = agent.prefetchBoard ? boardWorkItems(this.fixture("ado")) : [];
-        if (board.length) {
+        const ado = agent.prefetchBoard ? (this.fixture("ado") as { workItems?: unknown; iterations?: unknown } | null) : null;
+        const read = boardWorkItems(ado?.workItems);
+        if (read.length) {
           const server = agent.prefetchBoard!;
           const wiql = boardWiql(windowDays(window ?? "24h"));
           const calls = [
             ["wit_query", { action: "wiql", wiql: wiql.assigned }],
             ["wit_query", { action: "wiql", wiql: wiql.mentioned }],
-            ["wit_work_item", { action: "get_batch", ids: board.map((w) => w.id) }],
+            ["wit_work_item", { action: "get_batch", ids: read.map((w) => w.id), fields: WORK_ITEM_FIELDS }],
+            ["work", { action: "list_iterations" }],
           ] as const;
           if (calls.every(([tool]) => decide(agent, `${server}-${tool}`).decision === "allow")) {
             for (const [n, [tool, args]] of calls.entries()) {
@@ -154,7 +157,11 @@ export class MockRuntime implements AgentRuntime {
               yield { type: "tool.started", agent: agent.name, server, tool, callId: `board-${n}-${ev.agent}`, args };
               yield { type: "tool.completed", callId: `board-${n}-${ev.agent}`, ok: true };
             }
-            yield { type: "message", agent: agent.name, text: BOARD_READ_OK(board.length, 0) };
+            // No mentions in the fixture; its sprint list may not hold the work items' sprints (then no filter, as in sdk.ts).
+            const open = read.filter((w) => !isClosed(w.state));
+            const f = sprintFilter(open, new Set(), sprintsFrom(ado?.iterations), new Date());
+            const board = f?.kept ?? open;
+            yield { type: "message", agent: agent.name, text: BOARD_READ_OK(board.length, 0, f ? (f.dropped ? [`bỏ ${f.dropped} ở backlog hoặc sprint sau`] : []) : ["không lọc được theo sprint"]) };
             const base = boardItems(board);
             const merged = mergeRead(base, fromCodes(answer, refCodes(base)), ["ado"]);
             const note = mailMergeText(merged.unjudged, merged.unknown);

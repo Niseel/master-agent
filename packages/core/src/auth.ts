@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { gateProblem, type AgentSpec } from "./agents.ts";
 import type { HubConfig } from "./config.ts";
 import { openGate } from "./gate-client.ts";
-import { effectiveConfig, GATE_KINDS, gateConfig, type Gate, type HubFile } from "./hub-config.ts";
+import { effectiveConfig, GATE_KINDS, gateConfig, gateTools, type Gate, type HubFile } from "./hub-config.ts";
 import type { SignIn } from "./login.ts";
 import { resolveInputs, type SecretStore } from "./secrets.ts";
 import { looksLikeWrite } from "./security.ts";
@@ -93,12 +93,14 @@ const resultText = (content: unknown) =>
   (Array.isArray(content) ? content.map((c) => (c as { text?: string }).text ?? "").join(" ") : String(content ?? "")).replace(/\s+/g, " ").trim();
 
 /**
- * C2: a custom gate's `healthTool` (a read tool, no parameters) called directly, no model turn. The session may call
- * only that tool (openGate `allow`, audited). ok / error with the answer cut to 200 characters.
+ * C2: a custom gate's `healthTool` (a read tool, no parameters) called directly, no model turn. It must be one of the
+ * gate's ticked read tools (gateTools: write-looking and locked names never are), and the session may call only that
+ * tool (openGate `allow`, audited). ok / error with the answer cut to 200 characters.
  */
 export async function gateHealth(cfg: HubConfig, key: string, g: Gate, file: HubFile, secrets: SecretStore, open = openGate): Promise<Pick<AuthStatus, "status" | "detail">> {
   const tool = g.healthTool!;
   if (looksLikeWrite(tool)) return { status: "error", detail: `Tool kiểm sức khoẻ ${tool} trông như tool ghi hoặc bị khoá: chọn tool đọc khác` };
+  if (!gateTools(g).includes(tool)) return { status: "error", detail: `Tool kiểm sức khoẻ ${tool} chưa được tick ở cổng này: tick nó trong danh sách tool, hoặc để trống ô` };
   const { server, problem } = gateConfig(cfg, key, g);
   if (!server) return { status: "error", detail: problem ?? "Cổng chưa đủ cấu hình" };
   const gate = await open(cfg, key, resolveInputs(server, file, secrets).value, { allow: (t) => t === tool });

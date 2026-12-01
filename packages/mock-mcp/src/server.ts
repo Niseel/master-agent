@@ -208,8 +208,19 @@ if (kind === "workiq") {
       },
       annotations: readOnly,
     },
-    async ({ action, id, ids, workItemId }) => {
-      if (action === "get_batch") return json((ids ?? []).map(byId).filter(Boolean));
+    async ({ action, id, ids, workItemId, fields }) => {
+      if (action === "get_batch") {
+        // Like the REST batch call: with `fields`, only those fields and no `_links`; without, a short default set.
+        // ponytail: the default set is the open-source ADO MCP's as remembered (no priority, sprint, description,
+        // dates); [Work] check. Code always passes `fields` (wit.ts WORK_ITEM_FIELDS).
+        const keep = fields ?? ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.Parent", "System.Tags", "Microsoft.VSTS.Common.StackRank", "System.AssignedTo"];
+        return json(
+          (ids ?? []).map(byId).filter((w: { fields?: Record<string, unknown> } | undefined) => w?.fields).map((w: { id: number; fields: Record<string, unknown> }) => ({
+            id: w.id,
+            fields: Object.fromEntries(Object.entries(w.fields).filter(([k]) => keep.includes(k))),
+          })),
+        );
+      }
       if (action === "my") return json(data.workItems);
       const w = byId((action === "get" ? id : workItemId) ?? -1);
       if (!w) return fail(`Work item ${id ?? workItemId} not found`);

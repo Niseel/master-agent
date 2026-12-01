@@ -49,7 +49,12 @@ test("checkGates: a custom gate with healthTool shows the tool's answer (C2), an
   const cfg = { ...(await loadConfig(root)), runtime: "copilot" as const };
   const server = { type: "stdio" as const, command: process.execPath, args: ["--import", "tsx", path.join(root, "packages/mock-mcp/src/server.ts"), "browser"] };
   const file = HubFile.parse({
-    servers: { browser: { ...server, healthTool: "status" }, locked: { ...server, healthTool: "eval" }, plain: { ...server } },
+    servers: {
+      browser: { ...server, tools: ["status"], healthTool: "status" },
+      locked: { ...server, tools: ["status", "eval"], healthTool: "eval" },
+      unticked: { ...server, tools: ["mail"], healthTool: "status" },
+      plain: { ...server },
+    },
     agents: {},
   });
   // The mock server over plain MCP (no Copilot session at Home), through openGate's own allow + audit.
@@ -57,9 +62,10 @@ test("checkGates: a custom gate with healthTool shows the tool's answer (C2), an
   const open: typeof openGate = (c, key, s, o) =>
     openGate({ ...c, runtime: "mock" }, key, s, { ...o, mockPreset: "browser", allow: (t, a) => (calls.push(t), o?.allow?.(t, a) ?? false) });
   const rows = await checkGates(cfg, file, { get: () => null }, open);
-  assert.deepEqual(rows.map((r) => [r.source, r.status]), [["browser", "ok"], ["locked", "error"], ["plain", "unknown"]]);
+  assert.deepEqual(rows.map((r) => [r.source, r.status]), [["browser", "ok"], ["locked", "error"], ["unticked", "error"], ["plain", "unknown"]]);
   assert.match(rows[0].detail, /^status: \{.*"browser": ?"connected"/);
   assert.ok(rows[0].detail.length <= 200 + "status: ".length);
   assert.match(rows[1].detail, /bị khoá/);
+  assert.match(rows[2].detail, /chưa được tick/, "only a ticked read tool is called");
   assert.deepEqual(calls, ["status"], "eval is never called");
 });

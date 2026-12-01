@@ -5,7 +5,7 @@ import { loadConfig } from "../src/config.ts";
 import type { HubEvent } from "../src/events.ts";
 import { MockRuntime } from "../src/runtime/mock.ts";
 import { decide } from "../src/security.ts";
-import { DIRECT_READ_OK, htmlLines, lines, witReader, WorkItem, workItemFrom } from "../src/wit.ts";
+import { DIRECT_READ_OK, htmlLines, lines, witReader, WorkItem, workItemFrom, WORK_ITEM_FIELDS } from "../src/wit.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -95,7 +95,7 @@ test("brief-ok (mock): board-reader reads its work item directly, the card shows
   const events: HubEvent[] = [];
   for await (const e of new MockRuntime(cfg).run({ prompt: "", agents: readerAgents(cfg).filter((a) => a.name === "board-reader"), budget: 30 })) events.push(e);
   const call = events.find((e) => e.type === "tool.started" && e.tool === "wit_work_item") as Extract<HubEvent, { type: "tool.started" }>;
-  assert.deepEqual(call.args, { action: "get_batch", ids: [1234] });
+  assert.deepEqual(call.args, { action: "get_batch", ids: [1234], fields: WORK_ITEM_FIELDS });
   const it = (events.find((e) => e.type === "agent.result") as Extract<HubEvent, { type: "agent.result" }>).items[0];
   assert.match(it.detail, /^User Story · Trạng thái: Active · Sprint: Orders\\Sprint 42 · Point: 5 · Còn lại: 10h/);
   assert.equal(it.priority, 2);

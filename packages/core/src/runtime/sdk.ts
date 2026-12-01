@@ -17,7 +17,8 @@ import { badItemsText, dropEmpty, droppedText, fromCodes, parseItems, refCodes, 
 import { CHATS_URL, chatMessagesUrl, commsItems, commsPrompt, graphFrom, mailMergeText, mergeRead, READ_FAILED, READ_OK, unreadChats, unreadMailUrls, unreadMessages, type Mail } from "../comms.ts";
 import {
   BOARD_READ_FAILED, BOARD_READ_OK, boardItems, boardPrompt, boardWiql, boardWorkItems, DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK,
-  enrichFromWorkItems, WorkItem, wiqlIds, workItemFrom, workItemIds, workItemsFrom, type BoardWorkItem,
+  enrichFromWorkItems, isClosed, sprintFilter, sprintsFrom, WORK_ITEM_FIELDS, withUrl, WorkItem, wiqlIds, workItemFrom, workItemIds, workItemsFrom,
+  type BoardWorkItem,
 } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
@@ -193,7 +194,10 @@ export class SdkRuntime implements AgentRuntime {
           : a.prefetchBoard
             ? await this.prefetchBoard(s, a, input.window, now, q)
             : null;
-      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", a.task, read?.prompt ?? ""].filter(Boolean).join("\n\n");
+      // Every source of the agent read in code: its "what to read" task would only ask for the same reads again (review
+      // of run 16: board-reader's task asked for WIQL the data prompt says not to run).
+      const task = read && a.sources?.every((x) => read.covered.includes(x)) ? "" : a.task;
+      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", task, read?.prompt ?? ""].filter(Boolean).join("\n\n");
       if (a.output === "workItem") {
         const item = (await this.directWorkItem(s, a, q)) ?? (await s.sendAndWait({ prompt }, WorkItem, this.cfg.timeoutMs));
         q.push({ type: "workitem.result", agent: a.name, item });
@@ -283,13 +287,14 @@ export class SdkRuntime implements AgentRuntime {
 
   /**
    * board-reader: the board read directly (wit.ts boardWiql): work items assigned to me not closed, and the ones that
-   * tag me in the window, then their fields (`get_batch`). Any read failing: the board stays with the model, as before.
-   * ponytail: first 200 ids (the `get_batch` limit), no paging.
+   * tag me in the window, then their fields (`get_batch` with WORK_ITEM_FIELDS), then the sprints (`work`
+   * `list_iterations`) to keep the current sprint and left-overs. A failed WIQL or batch read: the board stays with the
+   * model, as before. A failed sprint read: no sprint filter, said in the message.
    */
   private async prefetchBoard(s: CopilotSession, a: AgentSpec, w: Window, now: Date, q: EventQueue<HubEvent>): Promise<Read | null> {
     const server = a.prefetchBoard!;
     const project = this.cfg.ado.project ? { project: this.cfg.ado.project } : {};
-    const wiql = boardWiql(windowDays(w));
+    const wiql = boardWiql(windowDays(w), this.cfg.ado.project);
     const [assigned, mentioned] = await Promise.all(
       [wiql.assigned, wiql.mentioned].map(async (query) => {
         const res = await this.direct(s, a, server, "wit_query", { action: "wiql", wiql: query, ...project }, q);
@@ -300,19 +305,33 @@ export class SdkRuntime implements AgentRuntime {
       q.push({ type: "message", agent: a.name, text: BOARD_READ_FAILED });
       return null;
     }
-    const ids = [...new Set([...assigned, ...mentioned])].slice(0, 200);
-    let workItems: BoardWorkItem[] = [];
+    // Mentioned first: a cut at the get_batch limit drops the oldest assigned ones (WIQL is newest first).
+    const all = [...new Set([...mentioned, ...assigned])];
+    const ids = all.slice(0, 200);
+    const notes = all.length > ids.length ? [`chỉ đọc ${ids.length}/${all.length} work item mới nhất`] : [];
+    let list: BoardWorkItem[] = [];
     if (ids.length) {
-      const res = await this.direct(s, a, server, "wit_work_item", { action: "get_batch", ids, ...project }, q);
-      workItems = res ? boardWorkItems(res) : [];
-      if (!workItems.length) {
+      const res = await this.direct(s, a, server, "wit_work_item", { action: "get_batch", ids, fields: WORK_ITEM_FIELDS, ...project }, q);
+      list = res ? withUrl(boardWorkItems(res), this.cfg.ado) : [];
+      if (!list.length) {
         q.push({ type: "message", agent: a.name, text: BOARD_READ_FAILED });
         return null;
       }
+      list = list.filter((x) => !isClosed(x.state));
     }
     const tagged = new Set(mentioned);
-    q.push({ type: "message", agent: a.name, text: BOARD_READ_OK(workItems.length, workItems.filter((x) => tagged.has(x.id)).length) });
-    return { items: boardItems(workItems), prompt: boardPrompt(workItems, tagged, now), covered: ["ado"], workItems };
+    let sprint = new Map<number, string>();
+    if (list.some((x) => !tagged.has(x.id))) {
+      const res = decide(a, `${server}-work`).decision === "allow" ? await this.direct(s, a, server, "work", { action: "list_iterations", ...project }, q) : null;
+      const f = res ? sprintFilter(list, tagged, sprintsFrom(res), now) : null;
+      if (f) {
+        list = f.kept;
+        sprint = f.label;
+        if (f.dropped) notes.push(`bỏ ${f.dropped} ở backlog hoặc sprint sau`);
+      } else notes.push("không lọc được theo sprint");
+    }
+    q.push({ type: "message", agent: a.name, text: BOARD_READ_OK(list.length, list.filter((x) => tagged.has(x.id)).length, notes) });
+    return { items: boardItems(list), prompt: boardPrompt(list, tagged, now, sprint), covered: ["ado"], workItems: list };
   }
 
   /**
@@ -392,8 +411,8 @@ export class SdkRuntime implements AgentRuntime {
   private async enrich(s: CopilotSession, a: AgentSpec, items: BriefItem[], q: EventQueue<HubEvent>): Promise<BriefItem[]> {
     const ids = a.enrichWorkItems ? workItemIds(items) : [];
     if (!ids.length) return items;
-    const res = await this.direct(s, a, a.enrichWorkItems!, "wit_work_item", { action: "get_batch", ids, ...(this.cfg.ado.project ? { project: this.cfg.ado.project } : {}) }, q);
-    const found = res ? workItemsFrom(res) : [];
+    const res = await this.direct(s, a, a.enrichWorkItems!, "wit_work_item", { action: "get_batch", ids, fields: WORK_ITEM_FIELDS, ...(this.cfg.ado.project ? { project: this.cfg.ado.project } : {}) }, q);
+    const found = res ? withUrl(workItemsFrom(res), this.cfg.ado) : [];
     q.push({ type: "message", agent: a.name, text: found.length ? ENRICH_OK(found.length) : ENRICH_FAILED });
     return found.length ? enrichFromWorkItems(items, found) : items;
   }

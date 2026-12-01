@@ -89,19 +89,38 @@ Home đã sửa (mock + test SDK giả, 93 test xanh; không đổi quyền ghi)
 - Mail đọc thẳng xin thêm `uniqueBody` (`$select`); code bỏ phần thư cũ được trích dẫn và chữ ký. Không có `uniqueBody` thì dùng `bodyPreview` như cũ.
 - Mỗi mail / tin / work item đưa model có giờ tương đối ("cách 35 phút", "hôm qua 16:10").
 - **board-reader đọc board bằng code** trước lượt model: `wit_query` `{action: "wiql", wiql, project}` hai lần (việc giao cho tôi chưa xong;
-  `@RecentMentions` trong khoảng) rồi `wit_work_item` `get_batch`. Tên tham số `wit_query` đoán theo mock.
+  `@RecentMentions` trong khoảng) rồi `wit_work_item` `get_batch`. Tham số `wit_query` khớp audit lần 5.
 - Tool `eval`, `do`, `confirm`, `api`, `open`, `read`, `tabs` bị khoá theo tên. Catalog có "Trình duyệt đã đăng nhập (MCP)". Cổng tự tạo có ô
   "Tool kiểm sức khoẻ": tab Đăng nhập gọi tool đó (0 credit). Ở Work không cần cắm cổng này.
 
+Sửa thêm theo review lần 16 (work-feedback 2026-12-01; 94 test xanh):
+
+- `get_batch` (đọc board và làm giàu card) luôn truyền `fields` (priority, sprint, mô tả, người đổi, ngày đổi…). Không có `_links` thì
+  link card dựng từ org + project + id.
+- WIQL thêm `[System.TeamProject] = @project` (khi có project) và `ORDER BY [System.ChangedDate] DESC`. Item tag tên bạn đứng trước khi cắt ở 200;
+  bị cắt thì Thông báo ghi "chỉ đọc a/b work item mới nhất".
+- **Lọc sprint bằng code:** gọi thẳng `work` `{action: "list_iterations", project}`. Item giao cho bạn ở backlog hoặc sprint sau bị bỏ; item tag tên
+  bạn luôn giữ. Không đọc được sprint thì không lọc, Thông báo ghi "không lọc được theo sprint". Tham số và dạng kết quả `list_iterations` là đoán.
+- Item trạng thái Done / Closed / Removed / Resolved / Completed bị bỏ trước khi đưa model và trước khi đếm.
+- Board (và mail + Teams) đọc thẳng được hết thì không gửi lại task "cách đọc" cho model; model được dặn không gọi tool và để `detail` trống
+  (nội dung gốc do code giữ).
+- `dequote` nhận "Từ:" / "Đã gửi:", "On …" + "wrote:" ở dòng sau; chữ ký chỉ cắt ở dòng đúng "-- ".
+- Khoá mọi tool `browser_*` (MCP kiểu Playwright). Tool kiểm sức khoẻ phải là tool đã tick ở cổng.
+
 Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
 
-1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (93 test). Đỏ thì dừng, chép tên test + dòng lỗi.
+1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (94 test). Đỏ thì dừng, chép tên test + dòng lỗi.
 2. `corepack pnpm dashboard`, khoảng "24 giờ qua", đủ 5 agent, **Chạy**. Ghi vào work-feedback mục "lần 16":
-   - **Azure DevOps Board**, tab Chi tiết, Thông báo: có dòng "Đọc thẳng N work item bằng WIQL (M có comment tag bạn; …)" không, hay
-     "Không đọc thẳng được board (WIQL): để model đọc". Mục Tool đã gọi: hai lời gọi `ado/wit_query` và một `ado/wit_work_item` ✓ hay ✗
-     (✗ thì chép dòng lỗi, đã xoá dữ liệu thật). Trong `logs/audit-<ngày>.jsonl`, dòng `board-reader` `ado-wit_query`: tên các khoá trong `args`
-     (không chép giá trị);
-   - N so với số work item mở giao cho bạn trên board (chỉ số); số card board; credit board-reader (so với lần 15);
+   - **Azure DevOps Board**, tab Chi tiết, Thông báo: chép nguyên dòng "Đọc thẳng N work item bằng WIQL (…)" (có "bỏ K ở backlog hoặc sprint sau",
+     "không lọc được theo sprint", "chỉ đọc a/b" không), hay "Không đọc thẳng được board (WIQL): để model đọc". Mục Tool đã gọi: hai `ado/wit_query`,
+     một `ado/wit_work_item`, một `ado/work` ✓ hay ✗ (✗ thì chép dòng lỗi, đã xoá dữ liệu thật). Sau các lời gọi đó model có gọi thêm tool nào
+     không (tên tool, số lần). Trong `logs/audit-<ngày>.jsonl`, dòng `board-reader` `ado-wit_query`, `ado-wit_work_item`, `ado-work`: tên các khoá
+     trong `args` (không chép giá trị);
+   - nếu ghi "không lọc được theo sprint": chạy riêng một lần xem cấu trúc kết quả `work` `list_iterations` (chỉ tên trường: có `name`, `path`,
+     `attributes.startDate` / `startDate`, `finishDate` không; không chép tên sprint thật);
+   - N so với số work item mở giao cho bạn **trong sprint hiện tại + tồn sprint trước** trên board (chỉ số); số card board;
+   - card board: có Priority, dòng "Sprint: …", mô tả, link mở được work item không (có / không, số card thiếu);
+   - credit board-reader và comms-reader, so với lần 15 (nội dung mail đưa model nay tới 1500 ký tự thay vì ~255);
    - **Outlook + Teams**: card mail có còn phần thư cũ ("From: … Sent: …", "-----Original Message-----") trong nội dung gốc không (có / không, số card);
      trong `logs/audit-<ngày>.jsonl` dòng `workiq-fetch` thành công: có lỗi nào nhắc `uniqueBody` không;
    - Work IQ có trả `uniqueBody` không: mở chi tiết 1 card mail dài, nội dung gốc dài hơn ~255 ký tự là có (ghi có / không, không chép nội dung);
