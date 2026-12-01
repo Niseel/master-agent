@@ -54,8 +54,8 @@ function fakeClient(replies: Reply[] | ((prompt: string) => Reply), tool: (name:
   return { client, sends, requests };
 }
 
-async function run(agentName: string, fake: ReturnType<typeof fakeClient>, extra: string[] = []) {
-  const cfg = { ...(await loadConfig(root)), runtime: "byok" as const, byok: { apiKey: "", baseUrl: "" } };
+async function run(agentName: string, fake: ReturnType<typeof fakeClient>, extra: string[] = [], ado = { org: "", project: "" }) {
+  const cfg = { ...(await loadConfig(root)), runtime: "byok" as const, byok: { apiKey: "", baseUrl: "" }, ado };
   const agents = readerAgents(cfg)
     .filter((a) => [agentName, ...extra].includes(a.name))
     .map((a) => ({ ...a, missingConfig: undefined, mcpServers: Object.fromEntries(Object.keys(a.mcpServers).map((k) => [k, { type: "stdio", command: "none", tools: ["*"] }])) }));
@@ -80,16 +80,29 @@ function graph(lists: { mail?: unknown[]; inbox?: unknown[]; chats?: unknown[]; 
     return value ? { content: [{ type: "text", text: JSON.stringify([{ path: url, value }]) }] } : { isError: true, content: [{ type: "text", text: "not found" }] };
   };
 }
+// Graph-like ids: long, so a model copying them back is what short codes (m1, t1) avoid (A1).
+const ID1 = `AAMkAD${"a".repeat(140)}1=`;
+const ID2 = `AAMkAD${"b".repeat(140)}2=`;
+const T1 = "1764633900000";
+const T2 = "1764636000000";
 const MAIL = [
-  { id: "m1", subject: "Khách báo lỗi thanh toán", from: { emailAddress: { name: "Trần E" } }, receivedDateTime: "2026-12-02T00:55:00Z", bodyPreview: "12 khách báo lỗi", webLink: "https://outlook.example/m1" },
-  { id: "m2", subject: "Bản tin tuần", from: { emailAddress: { name: "HR" } }, receivedDateTime: "2026-12-01T03:00:00Z", bodyPreview: "Tin tuần", webLink: null },
+  {
+    id: ID1,
+    subject: "Khách báo lỗi thanh toán",
+    from: { emailAddress: { name: "Trần E" } },
+    receivedDateTime: "2026-12-02T00:55:00Z",
+    bodyPreview: "12 khách báo lỗi",
+    uniqueBody: { contentType: "html", content: "<p>12 khách báo lỗi khi thanh toán.</p><p>Nhờ anh xem gấp.</p><div>-----Original Message-----</div><p>From: Hệ thống</p><p>thư cũ</p>" },
+    webLink: "https://outlook.example/m1",
+  },
+  { id: ID2, subject: "Bản tin tuần", from: { emailAddress: { name: "HR" } }, receivedDateTime: "2026-12-01T03:00:00Z", bodyPreview: "Tin tuần", webLink: null },
 ];
 const CHATS = [
   { id: "c1", topic: "On-call", chatType: "group", webUrl: "https://teams.example/c1", viewpoint: { lastMessageReadDateTime: "2026-12-02T00:30:00Z" }, lastMessagePreview: { createdDateTime: "2026-12-02T00:40:00Z" } },
   { id: "c2", topic: null, chatType: "oneOnOne", webUrl: null, viewpoint: { lastMessageReadDateTime: "2026-12-02T01:00:00Z" }, lastMessagePreview: { createdDateTime: "2026-12-02T00:50:00Z" } },
 ];
 const msg = (id: string, at: string, text: string, extra = {}) => ({ id, messageType: "message", createdDateTime: at, from: { user: { displayName: "Lê C" } }, body: { contentType: "html", content: text }, ...extra });
-const C1 = [msg("t2", "2026-12-02T00:40:00Z", "<p>An ơi xem bug <b>#2130</b></p>"), msg("t1", "2026-12-02T00:25:00Z", "đã đọc rồi"), { ...msg("t0", "2026-12-02T00:39:00Z", ""), messageType: "systemEventMessage", from: null }];
+const C1 = [msg(T2, "2026-12-02T00:40:00Z", "<p>An ơi xem bug <b>#2130</b></p>"), msg(T1, "2026-12-02T00:25:00Z", "đã đọc rồi"), { ...msg("t0", "2026-12-02T00:39:00Z", ""), messageType: "systemEventMessage", from: null }];
 
 test("comms-reader: unread mail and Teams read in code survive the model's placeholder item (Work runs 13–14)", async () => {
   const seen: string[] = [];
@@ -102,10 +115,20 @@ test("comms-reader: unread mail and Teams read in code survive the model's place
   assert.ok(fake.requests.every((r) => r.toolName === "workiq-fetch" && r.decision === "approve-once"), "a doubly prefixed name is not built again");
   const got = items(ev, "comms-reader");
   assert.deepEqual(got.map((i) => [i.source, i.ref, i.title, i.from, i.link]), [
-    ["outlook", "m1", "Khách báo lỗi thanh toán", "Trần E", "https://outlook.example/m1"],
-    ["outlook", "m2", "Bản tin tuần", "HR", null],
-    ["teams", "t2", "An ơi xem bug #2130", "Lê C", "https://teams.example/c1"],
+    ["outlook", ID1, "Khách báo lỗi thanh toán", "Trần E", "https://outlook.example/m1"],
+    ["outlook", ID2, "Bản tin tuần", "HR", null],
+    ["teams", T2, "An ơi xem bug #2130", "Lê C", "https://teams.example/c1"],
   ]);
+  // A2: the mail's own part (uniqueBody), the quoted earlier mail cut in code; bodyPreview when there is no uniqueBody.
+  assert.equal(got[0].detail, "12 khách báo lỗi khi thanh toán.\nNhờ anh xem gấp.");
+  assert.equal(got[1].detail, "Tin tuần");
+  assert.match(seen[0], /\$select=[^&]*uniqueBody/);
+  // A1 + A3: the model sees short codes and times said from the run's now, never the long ids.
+  const prompt = fake.sends[0].prompt;
+  assert.match(prompt, /\{"ref":"m1","from":"Trần E".*"when":"cách 35 phút","body":"12 khách báo lỗi khi thanh toán.\\nNhờ anh xem gấp."\}/);
+  assert.match(prompt, /\{"ref":"m2",/);
+  assert.match(prompt, /\{"ref":"t1","chat":"On-call".*"when":"cách 50 phút"/);
+  assert.ok(!prompt.includes(ID1) && !prompt.includes(T2), "no long id in the prompt");
   assert.ok(messages(ev).includes("Đọc thẳng 2 mail và 1 tin Teams chưa đọc (Inbox 1, mọi thư mục 2) (không qua model); model chỉ chấm điểm"));
   assert.ok(messages(ev).includes("3 mục model không chấm (vẫn hiện, không phải việc)"));
   assert.ok(messages(ev).includes("Bỏ 1 mục rỗng (không có tiêu đề, tóm tắt và ref): nguồn outlook"));
@@ -124,15 +147,16 @@ test("comms-reader: unread mail and Teams read in code survive the model's place
 test("comms-reader: the model's judgement wins, items without source match by ref; sender, time and link stay the source's", async () => {
   const reply = {
     items: [
-      { ref: "m1", title: "Trả lời PO về hoàn tiền", summary: "PO cần chốt", isTodo: true, important: true, urgent: true, from: "sai", link: null, todos: ["Đọc", { text: "Trả lời" }] },
+      { ref: "M1", title: "Trả lời PO về hoàn tiền", summary: "PO cần chốt", isTodo: true, important: true, urgent: true, from: "sai", link: null, todos: ["Đọc", { text: "Trả lời" }] },
       { source: "Outlook", ref: "m9", title: "Mail bịa", summary: "x" },
-      { ref: "t2", title: "Xem bug #2130", summary: "Lê C nhờ", isTodo: true },
+      // The real id works as well as the code.
+      { ref: T2, title: "Xem bug #2130", summary: "Lê C nhờ", isTodo: true },
     ],
   };
   const fake = fakeClient([`Kết quả:\n\`\`\`json\n${JSON.stringify(reply)}\n\`\`\``], graph({ mail: [MAIL[0]], chats: CHATS, messages: { c1: C1 } }));
   const ev = await run("comms-reader", fake);
   const got = items(ev, "comms-reader");
-  assert.deepEqual(got.map((i) => `${i.source}:${i.ref}`), ["outlook:m1", "teams:t2"], "an item not in the lists read is dropped");
+  assert.deepEqual(got.map((i) => `${i.source}:${i.ref}`), [`outlook:${ID1}`, `teams:${T2}`], "an item not in the lists read is dropped");
   const m1 = got[0];
   assert.deepEqual([m1.title, m1.isTodo, m1.urgent, m1.from, m1.link, m1.timestamp, m1.todos], ["Trả lời PO về hoàn tiền", true, true, "Trần E", "https://outlook.example/m1", "2026-12-02T00:55:00Z", ["Đọc", "Trả lời"]]);
   assert.ok(messages(ev).some((m) => m.includes("bỏ 1 mục model trả về không có trong danh sách đã đọc sẵn")));
@@ -140,12 +164,12 @@ test("comms-reader: the model's judgement wins, items without source match by re
 });
 
 test("comms-reader: a source whose read fails stays with the model; the other is still read in code", async () => {
-  const fake = fakeClient([{ items: [{ source: "teams", ref: "t9", title: "Hỏi về bug", summary: "s" }, { source: "outlook", ref: "m1", title: "Khách báo lỗi", summary: "s" }] }], graph({ mail: [MAIL[0]] }));
+  const fake = fakeClient([{ items: [{ source: "teams", ref: "t9", title: "Hỏi về bug", summary: "s" }, { ref: "m1", title: "Khách báo lỗi", summary: "s" }] }], graph({ mail: [MAIL[0]] }));
   const ev = await run("comms-reader", fake);
   assert.ok(messages(ev).includes("Không đọc thẳng được tin Teams chưa đọc: để model đọc"));
   assert.match(fake.sends[0].prompt, /đã đọc sẵn 1 mail/);
   assert.doesNotMatch(fake.sends[0].prompt, /tin nhắn Teams chưa đọc trong khoảng/);
-  assert.deepEqual(items(ev, "comms-reader").map((i) => `${i.source}:${i.ref}`), ["outlook:m1", "teams:t9"]);
+  assert.deepEqual(items(ev, "comms-reader").map((i) => `${i.source}:${i.ref}`), [`outlook:${ID1}`, "teams:t9"]);
 
   const none = fakeClient([{ items: [{ source: "teams", ref: "t1", title: "Hỏi", summary: "s" }] }], () => ({ isError: true, content: [{ type: "text", text: "boom" }] }));
   const ev2 = await run("comms-reader", none);
@@ -220,4 +244,111 @@ test("Liên quan step runs after two agents with items, inside the run", async (
   const links = ev.find((e) => e.type === "links") as { pairs: unknown[] } | undefined;
   assert.deepEqual(links?.pairs, [{ a: "github:orders#87", b: "azure:law-orders/500-payments" }]);
   assert.equal(real.sends.at(-1)!.schema, true, "the link turn keeps its (now valid) schema");
+});
+
+/** A fake ADO server: WIQL answers by query text, `get_batch` the work items asked for, `work` two sprints. */
+function ado(wiql: { assigned: number[] | null; mentioned: number[] }, seen: Record<string, unknown>[] = []) {
+  const wi = (id: number, title: string, iteration: string, state = "Active", extra: Record<string, unknown> = {}, links = true) => ({
+    id,
+    fields: {
+      "System.Id": id, "System.Title": title, "System.State": state, "System.WorkItemType": "Bug", "System.IterationPath": iteration,
+      "System.ChangedBy": { displayName: "Phạm D" }, "System.ChangedDate": "2026-12-02T01:00:00Z", ...extra,
+    },
+    // A batch read with `fields` has no `_links` (REST); one item keeps it to show both.
+    ...(links ? { _links: { html: { href: `https://dev.example/wi/${id}` } } } : {}),
+  });
+  const all = [
+    wi(2130, "Lỗi thanh toán", "Proj\\Sprint 5", "Active", { "Microsoft.VSTS.Common.Priority": 1, "System.Description": "<p>Mô tả gốc</p>" }),
+    wi(2101, "Story hoàn tiền", "Proj\\Sprint 5", "Active", {}, false),
+    wi(2099, "Đã xong", "Proj\\Sprint 4", "Resolved"),
+    wi(2140, "Sprint sau", "Proj\\Sprint 6"),
+    wi(2150, "Backlog", "Proj"),
+  ];
+  const sprints = [
+    { name: "Sprint 5", path: "\\Proj\\Iteration\\Sprint 5", attributes: { startDate: "2026-11-24T00:00:00Z", finishDate: "2026-12-05T00:00:00Z" } },
+    { name: "Sprint 6", path: "\\Proj\\Iteration\\Sprint 6", attributes: { startDate: "2026-12-08T00:00:00Z", finishDate: "2026-12-19T00:00:00Z" } },
+  ];
+  return (name: string, args: Record<string, unknown>) => {
+    seen.push({ name, ...args });
+    const text = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v) }] });
+    if (name === "wit_query") {
+      const ids = /@RecentMentions/.test(String(args.wiql)) ? wiql.mentioned : wiql.assigned;
+      return ids ? text({ workItems: ids.map((id) => ({ id })) }) : { isError: true, content: [{ type: "text", text: "TF51005" }] };
+    }
+    if (name === "wit_work_item") return text(all.filter((w) => (args.ids as number[]).includes(w.id)));
+    if (name === "work") return text({ value: sprints });
+    return { content: [] };
+  };
+}
+
+test("board-reader: the board read in code with fixed WIQL; the model judges by short code; open work items of the sprint keep their card", async () => {
+  const { WORK_ITEM_FIELDS } = await import("../src/wit.ts");
+  const seen: Record<string, unknown>[] = [];
+  const reply = { items: [{ ref: "w1", title: "Sửa lỗi thanh toán", summary: "s", detail: "model viết lại", isTodo: true, urgent: true }, { ref: "9999", title: "bịa", summary: "x" }] };
+  const fake = fakeClient([reply], ado({ assigned: [2130, 2101, 2140, 2150], mentioned: [2130, 2099] }, seen));
+  const ev = await run("board-reader", fake, [], { org: "org1", project: "Proj" });
+  const wiql = seen.filter((x) => x.name === "wit_query");
+  assert.deepEqual(wiql.map((x) => [x.action, x.project]), [["wiql", "Proj"], ["wiql", "Proj"]]);
+  assert.match(String(wiql[0].wiql), /\[System\.AssignedTo\] = @Me AND \[System\.State\] NOT IN \('Done', 'Closed', 'Removed'\) AND \[System\.TeamProject\] = @project ORDER BY \[System\.ChangedDate\] DESC$/);
+  assert.match(String(wiql[1].wiql), /\[System\.Id\] IN \(@RecentMentions\) AND \[System\.ChangedDate\] >= @Today - 1 AND \[System\.TeamProject\] = @project ORDER BY/, "window 24h = 1 day");
+  assert.ok(!wiql.some((x) => /\(\s*SELECT/i.test(String(x.wiql))), "no subquery");
+  const batch = seen.filter((x) => x.name === "wit_work_item");
+  assert.deepEqual(batch.map((x) => [x.action, x.ids, x.fields]), [["get_batch", [2130, 2099, 2101, 2140, 2150], WORK_ITEM_FIELDS]], "mentioned first; fields asked; no second enrich read");
+  assert.deepEqual(seen.filter((x) => x.name === "work").map((x) => [x.action, x.project]), [["list_iterations", "Proj"]]);
+  assert.ok(messages(ev).includes("Đọc thẳng 2 work item bằng WIQL (1 có comment tag bạn; bỏ 2 ở backlog hoặc sprint sau; không qua model); model chỉ chấm điểm"));
+  const prompt = fake.sends[0].prompt;
+  assert.match(prompt, /\{"ref":"w1","id":2130,.*"sprint":"sprint hiện tại".*"mentioned":true,"changedBy":"Phạm D","changed":"cách 30 phút"/);
+  assert.match(prompt, /\{"ref":"w2","id":2101,.*"mentioned":false/);
+  assert.doesNotMatch(prompt, /2099|2140|2150/, "closed, next-sprint and backlog items are not sent");
+  assert.doesNotMatch(prompt, /@Me AND/, "the board was read in code: its WIQL task is not sent again");
+  const got = items(ev, "board-reader");
+  assert.deepEqual(got.map((i) => [i.ref, i.title, i.urgent, i.priority, i.from, i.link]), [
+    ["2130", "Sửa lỗi thanh toán", true, 1, "Phạm D", "https://dev.example/wi/2130"],
+    ["2101", "Story hoàn tiền", false, null, "Phạm D", "https://dev.azure.com/org1/Proj/_workitems/edit/2101"],
+  ], "the model's judgement by code; the unjudged one kept; the made-up one dropped; a link built when the batch has none");
+  assert.match(got[0].detail, /^Bug · Trạng thái: Active · Sprint: Proj\\Sprint 5\nMô tả gốc$/, "the original text wins over the model's");
+});
+
+test("board-reader: no sprint known leaves every open item; a WIQL read that fails leaves the board with the model", async () => {
+  const noSprint = fakeClient([{ items: [] }], (name, args) => (name === "work" ? { isError: true, content: [{ type: "text", text: "x" }] } : ado({ assigned: [2101, 2140, 2150], mentioned: [] })(name, args)));
+  const ev0 = await run("board-reader", noSprint);
+  assert.ok(messages(ev0).includes("Đọc thẳng 3 work item bằng WIQL (0 có comment tag bạn; không lọc được theo sprint; không qua model); model chỉ chấm điểm"));
+  assert.deepEqual(items(ev0, "board-reader").map((i) => i.ref), ["2101", "2140", "2150"]);
+
+  const seen: Record<string, unknown>[] = [];
+  const fake = fakeClient([{ items: [{ source: "ado", ref: "2101", title: "Story", summary: "s" }] }], ado({ assigned: null, mentioned: [] }, seen));
+  const ev = await run("board-reader", fake, [], { org: "org1", project: "" });
+  assert.ok(messages(ev).includes("Không đọc thẳng được board (WIQL): để model đọc"));
+  assert.doesNotMatch(fake.sends[0].prompt, /đã đọc sẵn/);
+  assert.match(fake.sends[0].prompt, /@Me AND/, "the model reads the board: its task is sent");
+  assert.deepEqual(items(ev, "board-reader").map((i) => [i.ref, i.link]), [["2101", "https://dev.azure.com/org1/_workitems/edit/2101"]]);
+  assert.deepEqual(seen.find((x) => x.name === "wit_work_item")?.fields !== undefined, true, "enrich asks for fields too");
+});
+
+test("boardWiql: the project scope only when a project is set", async () => {
+  const { boardWiql } = await import("../src/wit.ts");
+  assert.doesNotMatch(boardWiql(0).assigned, /TeamProject/);
+  assert.match(boardWiql(0).mentioned, /@Today - 0 ORDER BY/);
+  assert.match(boardWiql(3, "Orders").mentioned, /@Today - 3 AND \[System\.TeamProject\] = @project/);
+});
+
+test("dequote cuts quoted mail and signatures; ago says times from now", async () => {
+  const { dequote } = await import("../src/comms.ts");
+  const { ago } = await import("../src/agents.ts");
+  assert.equal(dequote("Chào anh,\n\nOK nhé.\nFrom: Lê C <c@x>\nSent: Monday\nTo: me\ncũ"), "Chào anh,\nOK nhé.");
+  assert.equal(dequote("From: tôi tới đây\nnội dung"), "From: tôi tới đây\nnội dung", "a From: line with no Sent/Date header is text");
+  assert.equal(dequote("Được.\nOn Mon, Dec 1, 2026 at 9:00 AM Lê C wrote:\n> cũ"), "Được.");
+  assert.equal(dequote("Được.\n________________\ncũ"), "Được.");
+  assert.equal(dequote("Được.\n-- \nLê C | Team"), "Được.");
+  // Review of run 16: Vietnamese Outlook header, "wrote:" wrapped, a "--" written in the text.
+  assert.equal(dequote("Ok.\nTừ: Lê C\nĐã gửi: Thứ Hai\ncũ"), "Ok.");
+  assert.equal(dequote("Ok.\nOn Mon, Dec 1, 2026 at 9:00 AM Lê C <c@example.com>\nwrote:\n> cũ"), "Ok.");
+  assert.equal(dequote("Bước 1 -- xong\n--\nBước 2"), "Bước 1 -- xong\n--\nBước 2");
+  assert.equal(dequote("Được.\n-----Original Message-----\ncũ"), "Được.");
+  const now = new Date(2026, 11, 2, 9, 0);
+  assert.equal(ago(new Date(2026, 11, 2, 8, 25).toISOString(), now), "cách 35 phút");
+  assert.equal(ago(new Date(2026, 11, 2, 6, 10).toISOString(), now), "hôm nay 06:10 (cách 2 giờ)");
+  assert.equal(ago(new Date(2026, 11, 1, 16, 10).toISOString(), now), "hôm qua 16:10");
+  assert.equal(ago(new Date(2026, 10, 28, 9, 5).toISOString(), now), "4 ngày trước (28/11 09:05)");
+  assert.equal(ago("không phải giờ", now), null);
 });

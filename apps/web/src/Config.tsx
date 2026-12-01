@@ -66,7 +66,10 @@ export function Catalog({ config, onAdd, onClose }: { config: ConfigView; onAdd:
       </div>
       <p className="muted">Kéo vào sơ đồ hoặc bấm Thêm. Rồi kéo dây từ agent sang cổng để agent đọc qua cổng đó.</p>
       <h4>Cổng có sẵn</h4>
-      <ul>{config.gateKinds.map((k) => item({ kind: "gate", preset: k.preset }, k.label, k.description, "MCP"))}</ul>
+      <ul>
+        {config.gateKinds.map((k) => item({ kind: "gate", preset: k.preset }, k.label, k.description, "MCP"))}
+        {(config.gateTemplates ?? []).map((t) => item({ kind: "gate", template: t.id, gate: t.gate }, t.label, t.description, "MCP"))}
+      </ul>
       {Object.keys(config.file.catalog).length > 0 && (
         <>
           <h4>Cổng từ mcp.json</h4>
@@ -226,6 +229,18 @@ export function GateForm({ name, config, runtime, onSave }: { name: string; conf
               </label>
             </>
           )}
+          <label>
+            Tool kiểm sức khoẻ (tuỳ chọn)
+            <input value={draft.healthTool ?? ""} placeholder="ví dụ status" onChange={(e) => setDraft({ ...draft, healthTool: e.target.value.trim() || undefined })} />
+            <Help
+              f={{
+                what: "Một tool đọc, không cần tham số, cho biết cổng có chạy không.",
+                fill: "Tên tool đúng như trong danh sách tool, ví dụ status. Để trống nếu server không có.",
+                where: "Bấm Lấy danh sách tool bên dưới, hoặc README của server.",
+                why: "Tab Đăng nhập gọi tool này để hiện trạng thái cổng thay cho \"Chưa rõ\", không tốn AI Credits.",
+              }}
+            />
+          </label>
         </>
       )}
       {secrets.length > 0 && (
@@ -253,7 +268,7 @@ export function GateForm({ name, config, runtime, onSave }: { name: string; conf
       )}
       <h4>Tool được dùng</h4>
       <p className="muted">
-        Agent chỉ gọi được các tool đã tick. Tool có tên giống thao tác ghi (gửi, tạo, sửa, xoá…) bị khoá. Lấy danh sách không tốn AI Credits
+        Agent chỉ gọi được các tool đã tick. Tool có tên giống thao tác ghi (gửi, tạo, sửa, xoá…) và tool thao tác thay bạn trên trình duyệt (eval, do, open, read…) bị khoá. Lấy danh sách không tốn AI Credits
         {runtime === "mock" ? " (runtime mock: danh sách của server giả)" : ""}.
       </p>
       <button onClick={fetchTools} disabled={busy}>

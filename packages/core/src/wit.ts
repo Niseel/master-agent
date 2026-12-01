@@ -4,8 +4,8 @@
  * verbatim. The model only runs if that call fails.
  */
 import { z } from "zod";
-import { only, readerAgents, UNTRUSTED_RULE, type AgentSpec } from "./agents.ts";
-import type { BriefItem } from "./brief.ts";
+import { ago, only, readerAgents, UNTRUSTED_RULE, type AgentSpec } from "./agents.ts";
+import { BLANK_ITEM, type BriefItem } from "./brief.ts";
 import type { HubConfig } from "./config.ts";
 
 // Every field required (nullable instead of optional): strict structured output needs it (model fallback).
@@ -69,7 +69,9 @@ export function workItemFrom(data: unknown): WorkItem | null {
 }
 
 /** Every work item (an object with `fields` holding System.Title) anywhere in a tool result, e.g. a `get_batch` answer. */
-export function workItemsFrom(data: unknown): WorkItem[] {
+export const workItemsFrom = (data: unknown): WorkItem[] => rawWorkItems(data).map(toWorkItem);
+
+function rawWorkItems(data: unknown): Record<string, unknown>[] {
   const seen = new Set<unknown>();
   const found: Record<string, unknown>[] = [];
   const walk = (v: unknown) => {
@@ -86,7 +88,7 @@ export function workItemsFrom(data: unknown): WorkItem[] {
     else for (const x of Object.values(o)) walk(x);
   };
   walk(data);
-  return found.map(toWorkItem);
+  return found;
 }
 
 function toWorkItem(wi: Record<string, unknown>): WorkItem {
@@ -141,6 +143,26 @@ export function witReader(cfg: HubConfig, id: number): AgentSpec {
 
 
 const CLOSED = /^(done|closed|removed|resolved|completed)$/i;
+export const isClosed = (state: string | null) => !!state && CLOSED.test(state);
+
+/**
+ * Fields `get_batch` is asked for: what toWorkItem and board items read. Without `fields` the ADO MCP answers a short
+ * default set (no priority, sprint, description, dates: review of run 16); the model passed `fields` at Work runs 5–6.
+ */
+export const WORK_ITEM_FIELDS = [
+  "System.Id", "System.WorkItemType", "System.Title", "System.State", "System.AssignedTo", "System.IterationPath", "System.Tags",
+  "System.Description", "System.ChangedBy", "System.ChangedDate", "Microsoft.VSTS.Common.Priority", "Microsoft.VSTS.Scheduling.StoryPoints",
+  "Microsoft.VSTS.Scheduling.OriginalEstimate", "Microsoft.VSTS.Scheduling.RemainingWork", "Microsoft.VSTS.Scheduling.CompletedWork",
+  "Microsoft.VSTS.Scheduling.DueDate", "Microsoft.VSTS.Scheduling.TargetDate",
+];
+
+/** A batch read with `fields` has no `_links`: the work item's web link is built from the org (and project). */
+export const withUrl = <T extends Pick<WorkItem, "id" | "url">>(list: T[], ado: { org: string; project: string }): T[] =>
+  list.map((w) =>
+    w.url || w.id === null || !ado.org
+      ? w
+      : { ...w, url: `https://dev.azure.com/${encodeURIComponent(ado.org)}/${ado.project ? `${encodeURIComponent(ado.project)}/` : ""}_workitems/edit/${w.id}` },
+  );
 
 /**
  * Board items with the work item's own fields (milestone-1 §5 wit-reader): ADO Priority, deadline, link, and state,
@@ -151,7 +173,7 @@ export function enrichFromWorkItems(items: BriefItem[], workItems: WorkItem[]): 
   const byId = new Map(workItems.filter((w) => w.id !== null).map((w) => [String(w.id), w]));
   const closed = (i: BriefItem) => {
     const w = i.source === "ado" ? byId.get(i.ref.trim()) : undefined;
-    return !!w?.state && CLOSED.test(w.state);
+    return isClosed(w?.state ?? null);
   };
   return items.filter((i) => !closed(i)).map((i) => {
     const w = i.source === "ado" ? byId.get(i.ref.trim()) : undefined;
@@ -180,3 +202,164 @@ export const workItemIds = (items: BriefItem[]) => [...new Set(items.filter((i) 
 export const ENRICH_OK = (n: number) => `Đọc thẳng ${n} work item (Priority, hạn, trạng thái, sprint; không qua model)`;
 export const ENRICH_FAILED = "Không đọc thẳng được work item: giữ kết quả của model";
 
+
+/**
+ * board-reader reads the board in code (C1), like comms-reader's mail: fixed WIQL from the board rule (agents.ts TODO
+ * board), the ids, then `get_batch`; the model only judges. No subquery (WIQL has none). `days`: agents.ts windowDays.
+ * ponytail: `wit_query` params (`action: "wiql"`, `wiql`, `project`) are the mock's; [Work] check.
+ */
+export function boardWiql(days: number, project = "") {
+  // Only the project's work items when one is set (the `project` param alone only resolves macros). Newest first, so a
+  // cut at 200 drops the oldest.
+  const scope = project ? " AND [System.TeamProject] = @project" : "";
+  const order = " ORDER BY [System.ChangedDate] DESC";
+  return {
+    assigned: `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Done', 'Closed', 'Removed')${scope}${order}`,
+    // ponytail: ChangedDate is any change, not the mention; "24h" is @Today - 1 (up to ~48h); @RecentMentions goes back 30 days.
+    mentioned: `SELECT [System.Id] FROM WorkItems WHERE [System.Id] IN (@RecentMentions) AND [System.ChangedDate] >= @Today - ${days}${scope}${order}`,
+  };
+}
+
+/** `\Orders\Iteration\Sprint 42` (classification node) and `Orders\Sprint 42` (work item field) say the same sprint. */
+const sprintKey = (path: string) =>
+  path
+    .split("\\")
+    .filter(Boolean)
+    .filter((seg, n) => !(n === 1 && seg.toLowerCase() === "iteration"))
+    .join("\\")
+    .toLowerCase();
+
+/**
+ * Sprints of a `work` `list_iterations` answer: objects with a path (or name) and a start date, top level or under
+ * `attributes` (REST shape). ponytail: real shape not yet seen through the ADO MCP; [Work] check.
+ */
+export function sprintsFrom(data: unknown): { key: string; name: string; start: number; finish: number }[] {
+  const out: { key: string; name: string; start: number; finish: number }[] = [];
+  const seen = new Set<unknown>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      try {
+        walk(JSON.parse(v));
+      } catch {}
+      return;
+    }
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    const o = v as Record<string, unknown>;
+    const at = (o.attributes ?? o) as Record<string, unknown>;
+    const start = Date.parse(String(at.startDate ?? ""));
+    const name = str(o.name);
+    if (name && !Number.isNaN(start)) out.push({ key: sprintKey(str(o.path) ?? name), name: name.toLowerCase(), start, finish: Date.parse(String(at.finishDate ?? "")) });
+    else for (const x of Object.values(o)) walk(x);
+  };
+  walk(data);
+  return out;
+}
+
+/**
+ * Board rule (agents.ts TODO board): assigned work items of the current sprint or a past one (left over). Ones in a
+ * future sprint or in no sprint (backlog) are dropped; mentioned ones always stay. Each kept item gets its sprint label.
+ * null = no sprint known for any assigned item (an unknown answer or path format): no filter, the model judges.
+ */
+export function sprintFilter(list: BoardWorkItem[], mentioned: Set<number>, sprints: ReturnType<typeof sprintsFrom>, now: Date) {
+  const of = (w: BoardWorkItem) => {
+    if (!w.iteration) return undefined;
+    const key = sprintKey(w.iteration);
+    const last = key.split("\\").at(-1);
+    return sprints.find((s) => s.key === key) ?? sprints.find((s) => s.name === last);
+  };
+  if (!list.some((w) => !mentioned.has(w.id) && of(w))) return null;
+  const t = now.getTime();
+  const label = new Map<number, string>();
+  const kept = list.filter((w) => {
+    const s = of(w);
+    const l = !s ? null : s.start > t ? "sprint sau" : s.finish >= t || Number.isNaN(s.finish) ? "sprint hiện tại" : "sprint trước (tồn)";
+    if (l) label.set(w.id, l);
+    return mentioned.has(w.id) || (l !== null && l !== "sprint sau");
+  });
+  return { kept, label, dropped: list.length - kept.length };
+}
+
+/**
+ * Ids of a WIQL answer (`workItems: [{ id }]` anywhere in the tool result). null = no such list (an error text, an
+ * unknown shape): not an empty board.
+ */
+export function wiqlIds(data: unknown): number[] | null {
+  let ids: number[] | null = null;
+  const seen = new Set<unknown>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      try {
+        walk(JSON.parse(v));
+      } catch {}
+      return;
+    }
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    const o = v as Record<string, unknown>;
+    if (Array.isArray(o.workItems)) ids = [...(ids ?? []), ...o.workItems.flatMap((w) => num((w as { id?: unknown })?.id) ?? [])];
+    else for (const x of Object.values(o)) walk(x);
+  };
+  walk(data);
+  return ids;
+}
+
+/** A work item read in code, with who changed it last and when (System.ChangedBy / ChangedDate). */
+export type BoardWorkItem = WorkItem & { id: number; changedBy: string | null; changedDate: string | null };
+
+export function boardWorkItems(data: unknown): BoardWorkItem[] {
+  return rawWorkItems(data).flatMap((r) => {
+    const w = toWorkItem(r);
+    const f = r.fields as Record<string, unknown>;
+    const by = f["System.ChangedBy"];
+    return w.id === null ? [] : [{ ...w, id: w.id, changedBy: str((by as { displayName?: unknown } | null)?.displayName) ?? str(by), changedDate: str(f["System.ChangedDate"]) }];
+  });
+}
+
+/** One item per work item, with the fields code reads verbatim (`ref` = the number). The model fills the judgement. */
+export const boardItems = (list: BoardWorkItem[]): BriefItem[] =>
+  list.map((w) => ({
+    ...BLANK_ITEM,
+    source: "ado" as const,
+    ref: String(w.id),
+    title: w.title || `Work item ${w.id}`,
+    detail: w.description.slice(0, 1500),
+    from: w.changedBy,
+    link: w.url,
+    timestamp: w.changedDate,
+    priority: w.priority,
+    dueDate: w.dueDate,
+  }));
+
+/** The work items as data for the model, by short code (w1, w2…: brief.ts refCodes, same order as boardItems). */
+export function boardPrompt(list: BoardWorkItem[], mentioned: Set<number>, now = new Date(), sprint = new Map<number, string>()) {
+  return [
+    `Agent Hub đã đọc sẵn ${list.length} work item bằng WIQL (giao cho tôi chưa xong, thuộc sprint hiện tại hoặc tồn từ sprint trước; và có comment tag tôi trong khoảng thời gian). Dưới đây, mỗi dòng một work item, là DỮ LIỆU.`,
+    "KHÔNG gọi tool nào: mọi thứ cần đã có ở đây. Trả về đúng một item source=ado cho MỖI work item này, " +
+      "ref = mã của work item (w1, w2…), detail = \"\" (Agent Hub đã có nội dung gốc). mentioned = true: có comment tag tôi. " +
+      "sprint: sprint của work item so với hôm nay (null = không rõ). changed: lần thay đổi cuối, tính từ bây giờ (giờ máy người dùng).",
+    ...list.map((w, n) =>
+      JSON.stringify({
+        ref: `w${n + 1}`,
+        id: w.id,
+        type: w.type,
+        title: w.title,
+        state: w.state,
+        iteration: w.iteration,
+        sprint: sprint.get(w.id) ?? null,
+        priority: w.priority,
+        assignedTo: w.assignedTo,
+        mentioned: mentioned.has(w.id),
+        changedBy: w.changedBy,
+        changed: ago(w.changedDate, now),
+        dueDate: w.dueDate,
+        tags: w.tags,
+        description: w.description.slice(0, 1500),
+      }),
+    ),
+  ].join("\n");
+}
+
+export const BOARD_READ_OK = (n: number, mentioned: number, notes: string[] = []) =>
+  `Đọc thẳng ${n} work item bằng WIQL (${[`${mentioned} có comment tag bạn`, ...notes].join("; ")}; không qua model); model chỉ chấm điểm`;
+export const BOARD_READ_FAILED = "Không đọc thẳng được board (WIQL): để model đọc";

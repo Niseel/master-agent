@@ -26,8 +26,23 @@ const segments = (name: string) =>
  */
 const KNOWN_READS = ["pipelines_run", "testplan_test_run"];
 
+/**
+ * Tools of a browser-session MCP (an optional gate on a logged-in browser) that act as the user or reach anything the
+ * browser can: run script, click / type, confirm, call any API, open a URL, read any page, list tabs. Locked by exact
+ * name (server-relative, or after the `<server>-` prefix), so `pull_request_read` or `issue_read` stay reads. Every
+ * `browser_*` tool too (Playwright-style MCPs: `browser_click`, `browser_navigate`, `browser_evaluate`, and
+ * `browser_snapshot`, which reads whatever page the signed-in browser shows). ponytail: names only; another browser MCP
+ * with other names is not caught.
+ */
+const LOCKED = new Set(["eval", "do", "confirm", "api", "open", "read", "tabs"]);
+export const lockedByName = (tool: string) => {
+  const bare = tool.slice(tool.indexOf("-") + 1);
+  return LOCKED.has(tool) || LOCKED.has(bare) || tool.startsWith("browser_") || bare.startsWith("browser_");
+};
+
+/** A write by its name (WRITE_WORDS), or a locked browser tool: never tickable, never allowed to a reader. */
 export const looksLikeWrite = (tool: string) =>
-  !KNOWN_READS.some((r) => tool === r || tool.endsWith(`-${r}`)) && segments(tool).some((s) => WRITE_WORDS.has(s));
+  lockedByName(tool) || (!KNOWN_READS.some((r) => tool === r || tool.endsWith(`-${r}`)) && segments(tool).some((s) => WRITE_WORDS.has(s)));
 
 /**
  * Runtime name `<server>-<tool>` of an MCP tool. Found at Work run 13 (SDK 2.0.4): a permission request for a call the

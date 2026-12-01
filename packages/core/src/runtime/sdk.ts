@@ -10,12 +10,16 @@ import {
   type PermissionRequestResult,
   type SessionHooks,
 } from "@microsoft/copilot-sdk";
-import { MIN_SESSION_CREDITS, windowPrompt, windowStart, type AgentSpec } from "../agents.ts";
+import { MIN_SESSION_CREDITS, windowDays, windowPrompt, windowStart, type AgentSpec, type Window } from "../agents.ts";
 export { MIN_SESSION_CREDITS };
 import { az } from "../auth.ts";
-import { badItemsText, dropEmpty, droppedText, parseItems, type BriefItem, type Source } from "../brief.ts";
+import { badItemsText, dropEmpty, droppedText, fromCodes, parseItems, refCodes, type BriefItem, type Source } from "../brief.ts";
 import { CHATS_URL, chatMessagesUrl, commsItems, commsPrompt, graphFrom, mailMergeText, mergeRead, READ_FAILED, READ_OK, unreadChats, unreadMailUrls, unreadMessages, type Mail } from "../comms.ts";
-import { DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK, enrichFromWorkItems, WorkItem, workItemFrom, workItemIds, workItemsFrom } from "../wit.ts";
+import {
+  BOARD_READ_FAILED, BOARD_READ_OK, boardItems, boardPrompt, boardWiql, boardWorkItems, DIRECT_READ_FAILED, DIRECT_READ_OK, ENRICH_FAILED, ENRICH_OK,
+  enrichFromWorkItems, isClosed, sprintFilter, sprintsFrom, WORK_ITEM_FIELDS, withUrl, WorkItem, wiqlIds, workItemFrom, workItemIds, workItemsFrom,
+  type BoardWorkItem,
+} from "../wit.ts";
 import type { HubConfig } from "../config.ts";
 import { mapSdkEvent, type HubEvent } from "../events.ts";
 import { LINKER, LinkResult, linkPrompt } from "../links.ts";
@@ -23,6 +27,8 @@ import { audit, decide, denyHint, wireName } from "../security.ts";
 import { EventQueue, type AgentRuntime, type RunInput } from "./index.ts";
 
 type PreToolUseHookOutput = Exclude<Awaited<ReturnType<NonNullable<SessionHooks["onPreToolUse"]>>>, void>;
+/** What a read in code hands the model turn: base items, the data prompt, sources it covers; the board's work items. */
+type Read = { items: BriefItem[]; prompt: string; covered: Source[]; workItems?: WorkItem[] };
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -180,13 +186,26 @@ export class SdkRuntime implements AgentRuntime {
       const stuck = await waitForMcp(s, Object.keys(a.mcpServers));
       if (stuck.length) q.push({ type: "message", agent: a.name, text: `MCP chưa kết nối sau 60s: ${stuck.join(", ")}` });
       const now = input.now ? new Date(input.now) : new Date();
-      const read = input.window && a.prefetchMail ? await this.prefetchComms(s, a, windowStart(input.window, now), q) : null;
-      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", a.task, read?.prompt ?? ""].filter(Boolean).join("\n\n");
+      // Read in code before the model turn (mail + Teams, or the board); the model only judges what was read.
+      const read = !input.window
+        ? null
+        : a.prefetchMail
+          ? await this.prefetchComms(s, a, windowStart(input.window, now), now, q)
+          : a.prefetchBoard
+            ? await this.prefetchBoard(s, a, input.window, now, q)
+            : null;
+      // Every source of the agent read in code: its "what to read" task would only ask for the same reads again (review
+      // of run 16: board-reader's task asked for WIQL the data prompt says not to run).
+      const task = read && a.sources?.every((x) => read.covered.includes(x)) ? "" : a.task;
+      const prompt = [input.prompt, input.window ? windowPrompt(input.window, now) : "", task, read?.prompt ?? ""].filter(Boolean).join("\n\n");
       if (a.output === "workItem") {
         const item = (await this.directWorkItem(s, a, q)) ?? (await s.sendAndWait({ prompt }, WorkItem, this.cfg.timeoutMs));
         q.push({ type: "workitem.result", agent: a.name, item });
       } else {
-        const answer = await this.answer(s, a, prompt, q, new Map(read?.items.map((i) => [i.ref, i.source])));
+        // The model sees short codes (m1, t1, w1); its refs go back to the real ids before the merge (A1).
+        const codes = refCodes(read?.items ?? []);
+        const known = new Map<string, Source>([...(read?.items.map((i) => [i.ref, i.source] as const) ?? []), ...[...codes].map(([c, i]) => [c, i.source] as const)]);
+        const answer = fromCodes(await this.answer(s, a, prompt, q, known), codes);
         const merged = read?.covered.length ? mergeRead(read.items, answer, read.covered) : null;
         const note = merged && mailMergeText(merged.unjudged, merged.unknown);
         if (note) q.push({ type: "message", agent: a.name, text: note });
@@ -194,7 +213,9 @@ export class SdkRuntime implements AgentRuntime {
         if (dropped) q.push({ type: "message", agent: a.name, text: droppedText(dropped, sources) });
         // Work run 14: "0 mục dù N lời gọi tool có kết quả" also showed when 0 was right (an empty board). A broken answer
         // already says so above (re-asked, wrong items, empty items); a clean `{ items: [] }` is taken as it is.
-        q.push({ type: "agent.result", agent: a.name, items: await this.enrich(s, a, items, q) });
+        // Board read in code: its work items are already here, no second read.
+        const done = read?.workItems ? enrichFromWorkItems(items, read.workItems) : await this.enrich(s, a, items, q);
+        q.push({ type: "agent.result", agent: a.name, items: done });
       }
       q.push({ type: "agent.completed", agent: a.name, durationMs: Date.now() - t0 });
     } catch (e) {
@@ -213,7 +234,10 @@ export class SdkRuntime implements AgentRuntime {
    * `known`: refs read in code, so an item without `source` still gets the right one.
    */
   private async answer(s: CopilotSession, a: AgentSpec, prompt: string, q: EventQueue<HubEvent>, known = new Map<string, Source>()): Promise<BriefItem[]> {
-    const sourceOf = (x: Record<string, unknown>) => known.get(String(x.ref ?? "").trim()) ?? (a.sources?.length === 1 ? a.sources[0] : undefined);
+    const sourceOf = (x: Record<string, unknown>) => {
+      const ref = String(x.ref ?? "").trim();
+      return known.get(ref) ?? known.get(ref.toLowerCase()) ?? (a.sources?.length === 1 ? a.sources[0] : undefined);
+    };
     let parsed = parseItems((await s.sendAndWait({ prompt }, this.cfg.timeoutMs))?.data.content ?? "", sourceOf);
     if (!parsed) {
       q.push({ type: "message", agent: a.name, text: "Câu trả lời chưa có JSON { items }: hỏi lại một lượt" });
@@ -231,7 +255,7 @@ export class SdkRuntime implements AgentRuntime {
    * comms-reader: the window's unread mail (all folders + Inbox) and Teams messages, read directly (comms.ts), one
    * `fetch` per path so each answer is told apart. A source whose read fails or cannot be told stays with the model.
    */
-  private async prefetchComms(s: CopilotSession, a: AgentSpec, start: Date, q: EventQueue<HubEvent>) {
+  private async prefetchComms(s: CopilotSession, a: AgentSpec, start: Date, now: Date, q: EventQueue<HubEvent>): Promise<Read | null> {
     const read = async (url: string) => {
       const res = await this.direct(s, a, a.prefetchMail!, "fetch", { entityUrls: [url] }, q);
       const g = res ? graphFrom(res) : null;
@@ -258,7 +282,56 @@ export class SdkRuntime implements AgentRuntime {
     if (!covered.length) return null;
     const detail = all && inbox ? ` (Inbox ${inbox.mail.length}, mọi thư mục ${all.mail.length})` : "";
     q.push({ type: "message", agent: a.name, text: READ_OK(mail?.length ?? null, messages?.length ?? null, detail) });
-    return { items: commsItems(mail ?? [], messages ?? [], chatList?.chats ?? []), prompt: commsPrompt({ mail, messages, chats: chatList?.chats }), covered };
+    return { items: commsItems(mail ?? [], messages ?? [], chatList?.chats ?? []), prompt: commsPrompt({ mail, messages, chats: chatList?.chats }, now), covered };
+  }
+
+  /**
+   * board-reader: the board read directly (wit.ts boardWiql): work items assigned to me not closed, and the ones that
+   * tag me in the window, then their fields (`get_batch` with WORK_ITEM_FIELDS), then the sprints (`work`
+   * `list_iterations`) to keep the current sprint and left-overs. A failed WIQL or batch read: the board stays with the
+   * model, as before. A failed sprint read: no sprint filter, said in the message.
+   */
+  private async prefetchBoard(s: CopilotSession, a: AgentSpec, w: Window, now: Date, q: EventQueue<HubEvent>): Promise<Read | null> {
+    const server = a.prefetchBoard!;
+    const project = this.cfg.ado.project ? { project: this.cfg.ado.project } : {};
+    const wiql = boardWiql(windowDays(w), this.cfg.ado.project);
+    const [assigned, mentioned] = await Promise.all(
+      [wiql.assigned, wiql.mentioned].map(async (query) => {
+        const res = await this.direct(s, a, server, "wit_query", { action: "wiql", wiql: query, ...project }, q);
+        return res ? wiqlIds(res) : null;
+      }),
+    );
+    if (!assigned || !mentioned) {
+      q.push({ type: "message", agent: a.name, text: BOARD_READ_FAILED });
+      return null;
+    }
+    // Mentioned first: a cut at the get_batch limit drops the oldest assigned ones (WIQL is newest first).
+    const all = [...new Set([...mentioned, ...assigned])];
+    const ids = all.slice(0, 200);
+    const notes = all.length > ids.length ? [`chỉ đọc ${ids.length}/${all.length} work item mới nhất`] : [];
+    let list: BoardWorkItem[] = [];
+    if (ids.length) {
+      const res = await this.direct(s, a, server, "wit_work_item", { action: "get_batch", ids, fields: WORK_ITEM_FIELDS, ...project }, q);
+      list = res ? withUrl(boardWorkItems(res), this.cfg.ado) : [];
+      if (!list.length) {
+        q.push({ type: "message", agent: a.name, text: BOARD_READ_FAILED });
+        return null;
+      }
+      list = list.filter((x) => !isClosed(x.state));
+    }
+    const tagged = new Set(mentioned);
+    let sprint = new Map<number, string>();
+    if (list.some((x) => !tagged.has(x.id))) {
+      const res = decide(a, `${server}-work`).decision === "allow" ? await this.direct(s, a, server, "work", { action: "list_iterations", ...project }, q) : null;
+      const f = res ? sprintFilter(list, tagged, sprintsFrom(res), now) : null;
+      if (f) {
+        list = f.kept;
+        sprint = f.label;
+        if (f.dropped) notes.push(`bỏ ${f.dropped} ở backlog hoặc sprint sau`);
+      } else notes.push("không lọc được theo sprint");
+    }
+    q.push({ type: "message", agent: a.name, text: BOARD_READ_OK(list.length, list.filter((x) => tagged.has(x.id)).length, notes) });
+    return { items: boardItems(list), prompt: boardPrompt(list, tagged, now, sprint), covered: ["ado"], workItems: list };
   }
 
   /**
@@ -338,8 +411,8 @@ export class SdkRuntime implements AgentRuntime {
   private async enrich(s: CopilotSession, a: AgentSpec, items: BriefItem[], q: EventQueue<HubEvent>): Promise<BriefItem[]> {
     const ids = a.enrichWorkItems ? workItemIds(items) : [];
     if (!ids.length) return items;
-    const res = await this.direct(s, a, a.enrichWorkItems!, "wit_work_item", { action: "get_batch", ids, ...(this.cfg.ado.project ? { project: this.cfg.ado.project } : {}) }, q);
-    const found = res ? workItemsFrom(res) : [];
+    const res = await this.direct(s, a, a.enrichWorkItems!, "wit_work_item", { action: "get_batch", ids, fields: WORK_ITEM_FIELDS, ...(this.cfg.ado.project ? { project: this.cfg.ado.project } : {}) }, q);
+    const found = res ? withUrl(workItemsFrom(res), this.cfg.ado) : [];
     q.push({ type: "message", agent: a.name, text: found.length ? ENRICH_OK(found.length) : ENRICH_FAILED });
     return found.length ? enrichFromWorkItems(items, found) : items;
   }

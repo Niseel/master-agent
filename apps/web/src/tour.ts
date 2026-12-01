@@ -33,7 +33,7 @@ export const TOUR: Step[] = [
   {
     el: "catalog",
     title: "Thêm cổng và agent",
-    text: "Catalog: cổng có sẵn (Outlook + Teams, Azure DevOps, GitHub, Azure), agent có sẵn, cổng hay agent tự tạo, import từ mcp.json của VS Code. Kéo vào sơ đồ, rồi kéo dây từ agent sang cổng. Chọn dây hoặc node rồi bấm Delete để gỡ.",
+    text: "Catalog: cổng có sẵn (Outlook + Teams, Azure DevOps, GitHub, Azure, Trình duyệt đã đăng nhập: MCP bạn tự chạy, chỉ tick tool đọc), agent có sẵn, cổng hay agent tự tạo, import từ mcp.json của VS Code. Kéo vào sơ đồ, rồi kéo dây từ agent sang cổng. Chọn dây hoặc node rồi bấm Delete để gỡ.",
   },
   { el: "panel", tab: "detail", title: "Chi tiết", text: "Trạng thái, thời gian, credit, tool đã gọi (✓ / ✗ / ⛔ bị gate chặn), thông báo của Agent Hub và (gấp lại) lời của model cho node đang chọn." },
   {
@@ -50,7 +50,7 @@ export const TOUR: Step[] = [
     title: "Cấu hình agent và cổng",
     text: "Bấm một agent: quy tắc \"thế nào là việc cần làm\", cổng được đọc, bật / tắt. Bấm một cổng: điền thông tin (mỗi ô có hướng dẫn lấy ở đâu), Lấy danh sách tool rồi tick tool được dùng; tool ghi luôn bị khoá.",
   },
-  { el: "panel", tab: "auth", title: "Đăng nhập", text: "Cấp quyền cho từng cổng: nút Đăng nhập Microsoft / GitHub, mã thiết bị hiện ngay đây. Kiểm trạng thái không tốn credit, không hiện token." },
+  { el: "panel", tab: "auth", title: "Đăng nhập", text: "Cấp quyền cho từng cổng: nút Đăng nhập Microsoft / GitHub, mã thiết bị hiện ngay đây. Cổng tự tạo có tool kiểm sức khoẻ (ví dụ status) thì hiện kết quả của tool đó. Kiểm trạng thái không tốn credit, không hiện token." },
   {
     el: "report",
     title: "Việc cần làm",

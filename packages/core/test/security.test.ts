@@ -5,7 +5,7 @@ import test from "node:test";
 import { adoConfigDirProblem, readerAgents, type AgentSpec } from "../src/agents.ts";
 import { loadConfig, normalizeRepo } from "../src/config.ts";
 import { byokOptions, mcpAuth, sessionTools, waitForMcp } from "../src/runtime/sdk.ts";
-import { audit, decide, decideHubWrite, denyHint, looksLikeWrite, redact } from "../src/security.ts";
+import { audit, decide, decideHubWrite, denyHint, lockedByName, looksLikeWrite, redact } from "../src/security.ts";
 import { markReadArgs } from "../src/gate-client.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -222,4 +222,27 @@ test("hub write: only 'mark one mail read' through update_entity, never anything
   assert.ok(looksLikeWrite("workiq-update_entity"), "a reader never gets update_entity");
   assert.ok(looksLikeWrite("workiq-do_action"), "do_action runs any action: a reader never gets it");
   assert.ok(!looksLikeWrite("github-actions_list"));
+});
+
+test("browser-session MCP: tools that act as the user are locked by exact name, never tickable or allowed", async () => {
+  const { gateTools, GATE_TEMPLATES } = await import("../src/hub-config.ts");
+  for (const t of ["eval", "do", "confirm", "api", "open", "read", "tabs"]) {
+    assert.ok(lockedByName(t) && looksLikeWrite(t), t);
+    assert.ok(looksLikeWrite(`browser-${t}`), `browser-${t}`);
+    assert.equal(decide({ ...reader, mcpServers: { browser: { command: "x" } } }, `browser-${t}`).decision, "deny", t);
+  }
+  // Only the whole name after the server prefix: existing reads stay reads.
+  for (const t of ["pull_request_read", "github-pull_request_read", "issue_read", "github-issue_read", "mail_read", "browser-mail_read", "chats", "chat", "status", "mail", "do_nothing_read", "workiq-retrieve", "github-mcp-server-get_me"]) {
+    assert.equal(lockedByName(t), false, t);
+  }
+  assert.ok(looksLikeWrite("browser-mail_send") && looksLikeWrite("chat_send"), "sends stay writes");
+  // Playwright-style browser MCPs (review of run 16): every browser_* tool, server-relative or prefixed.
+  for (const t of ["browser_click", "browser_type", "browser_navigate", "browser_evaluate", "browser_fill_form", "browser_press_key", "browser_snapshot", "pw-browser_click"]) {
+    assert.ok(lockedByName(t), t);
+  }
+  assert.equal(lockedByName("wit_get_work_item_type"), false);
+  const browser = GATE_TEMPLATES.find((t) => t.id === "browser")!.gate;
+  assert.deepEqual(gateTools(browser), ["mail", "mail_read", "chats", "chat", "status"]);
+  assert.deepEqual(gateTools({ ...browser, tools: [...browser.tools!, "eval", "open", "read", "tabs", "api", "do", "confirm", "chat_send"] }), ["mail", "mail_read", "chats", "chat", "status"], "a hand-edited file cannot tick them");
+  assert.equal(browser.healthTool, "status");
 });

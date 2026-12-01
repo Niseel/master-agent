@@ -63,6 +63,8 @@ if (kind === "workiq") {
     ccRecipients: m.cc ? m.cc.split(/;\s*/).map(address) : [],
     receivedDateTime: m.receivedAt,
     bodyPreview: m.body.slice(0, 255),
+    // Graph `uniqueBody` (asked in $select since A2): the mail's own part. ponytail: the fixture body has no quoted thread.
+    uniqueBody: { contentType: "text", content: m.body },
     webLink: m.webLink,
     isRead: m.isRead ?? false,
   });
@@ -206,8 +208,19 @@ if (kind === "workiq") {
       },
       annotations: readOnly,
     },
-    async ({ action, id, ids, workItemId }) => {
-      if (action === "get_batch") return json((ids ?? []).map(byId).filter(Boolean));
+    async ({ action, id, ids, workItemId, fields }) => {
+      if (action === "get_batch") {
+        // Like the REST batch call: with `fields`, only those fields and no `_links`; without, a short default set.
+        // ponytail: the default set is the open-source ADO MCP's as remembered (no priority, sprint, description,
+        // dates); [Work] check. Code always passes `fields` (wit.ts WORK_ITEM_FIELDS).
+        const keep = fields ?? ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.Parent", "System.Tags", "Microsoft.VSTS.Common.StackRank", "System.AssignedTo"];
+        return json(
+          (ids ?? []).map(byId).filter((w: { fields?: Record<string, unknown> } | undefined) => w?.fields).map((w: { id: number; fields: Record<string, unknown> }) => ({
+            id: w.id,
+            fields: Object.fromEntries(Object.entries(w.fields).filter(([k]) => keep.includes(k))),
+          })),
+        );
+      }
       if (action === "my") return json(data.workItems);
       const w = byId((action === "get" ? id : workItemId) ?? -1);
       if (!w) return fail(`Work item ${id ?? workItemId} not found`);
@@ -413,8 +426,17 @@ if (kind === "workiq") {
     { description: "Dismiss an alert", inputSchema: { id: z.string() } },
     async () => json({ error: NEVER }),
   );
+} else if (kind === "browser") {
+  // A browser-session MCP (an optional gate the user runs themselves): only what Agent Hub's tests need. `status` is
+  // the gate's health check (C2, no model turn); `eval` stands for the tools that are locked by name (security.ts).
+  server.registerTool(
+    "status",
+    { description: "Browser session status", inputSchema: {}, annotations: readOnly },
+    async () => json({ ok: true, browser: "connected", signedIn: ["mail", "chat"], tabs: 2 }),
+  );
+  server.registerTool("eval", { description: "Run JavaScript in a page", inputSchema: { code: z.string() } }, async () => json({ error: NEVER }));
 } else {
-  console.error("Usage: server.ts workiq|ado|azure");
+  console.error("Usage: server.ts workiq|ado|azure|github|browser");
   process.exit(1);
 }
 

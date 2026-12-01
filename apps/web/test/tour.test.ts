@@ -12,7 +12,7 @@ test("every tour step points at an anchor and a tab that exist in App.tsx", () =
   assert.ok(app.includes("startTour((t, select)"), "the tour can switch tabs and select a node");
   // The tour describes the current rules (milestone-1 §5, Thành 2026-11-29), not the old "merge everything" one.
   const text = TOUR.map((s) => s.text).join(" ");
-  for (const must of ["Quy tắc chung", "Liên quan", "chưa đọc", "Bỏ qua người gửi", "Eisenhower", "Xuất Markdown", "đánh dấu đã đọc"]) {
+  for (const must of ["Quy tắc chung", "Liên quan", "chưa đọc", "Bỏ qua người gửi", "Eisenhower", "Xuất Markdown", "đánh dấu đã đọc", "Trình duyệt đã đăng nhập", "kiểm sức khoẻ"]) {
     assert.ok(text.includes(must) || TOUR.some((s) => s.title.includes(must)), `tour thiếu: ${must}`);
   }
   assert.ok(!/gộp trùng giữa các nguồn/.test(text));

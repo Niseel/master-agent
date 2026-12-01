@@ -40,6 +40,8 @@ export interface AgentSpec {
   enrichWorkItems?: string;
   /** Gate key of a Work IQ server: before the model turn, read the window's unread mail directly (comms.ts). */
   prefetchMail?: string;
+  /** Gate key of an ADO server: before the model turn, read the board's work items directly with fixed WIQL (wit.ts). */
+  prefetchBoard?: string;
   /** Sources this agent reads. With one, an item the model wrote without `source` gets it (brief.ts parseItems). */
   sources?: Source[];
   model?: string;
@@ -116,6 +118,29 @@ export function windowStart(w: Window, now = new Date()) {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   return d;
+}
+
+/** Whole days of the window, for WIQL `@Today - <days>`: 0 for "today". */
+export const windowDays = (w: Window) => (w === "today" ? 0 : WINDOW_HOURS[w] / 24);
+
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const localDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/**
+ * When something happened, said from `now` in local time ("cách 35 phút", "hôm nay 08:10", "hôm qua 16:10",
+ * "3 ngày trước (28/11 09:00)"), so the model judges "urgent" without working out UTC times. null = no valid time.
+ */
+export function ago(iso: unknown, now: Date): string | null {
+  const t = typeof iso === "string" ? new Date(iso) : null;
+  if (!t || Number.isNaN(t.getTime())) return null;
+  const min = Math.round((now.getTime() - t.getTime()) / 60_000);
+  if (min < 0) return `sau ${-min} phút nữa`;
+  if (min < 1) return "vừa xong";
+  if (min < 60) return `cách ${min} phút`;
+  const days = Math.round((localDay(now) - localDay(t)) / 86_400_000);
+  if (days === 0) return `hôm nay ${hhmm(t)} (cách ${Math.floor(min / 60)} giờ)`;
+  if (days === 1) return `hôm qua ${hhmm(t)}`;
+  return `${days} ngày trước (${String(t.getDate()).padStart(2, "0")}/${String(t.getMonth() + 1).padStart(2, "0")} ${hhmm(t)})`;
 }
 
 /** The run's time window, sent with every agent's task. */
@@ -326,6 +351,7 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       mcpServers: { ado },
       readTools: ADO_READ,
       enrichWorkItems: "ado",
+      prefetchBoard: "ado",
       missingConfig: adoMissing,
     },
     {

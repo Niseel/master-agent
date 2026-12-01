@@ -4,7 +4,7 @@ import test from "node:test";
 import { readerAgents } from "@agenthub/core/agents";
 import { loadConfig } from "@agenthub/core/config";
 import { MockRuntime } from "@agenthub/core/runtime/mock";
-import { authState, derive, type AgentInfo, type Timed } from "../src/state.ts";
+import { addToConfig, authState, derive, type AgentInfo, type Timed } from "../src/state.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -88,4 +88,16 @@ test("windowFromText: the window a command names sets the combobox (Work run 13)
   assert.equal(windowFromText("check việc hôm nay"), "today");
   assert.equal(windowFromText("check việc"), undefined);
   assert.equal(windowFromText("PR 17 ngày"), undefined, "17 is not 7");
+});
+
+test("catalog: a ready-made gate (browser session) is added as a custom gate with its ticked tools", async () => {
+  const { defaultHubFile, GATE_TEMPLATES } = await import("@agenthub/core/hub-config");
+  const cfg = await loadConfig(root);
+  const t = GATE_TEMPLATES.find((x) => x.id === "browser")!;
+  const first = addToConfig(defaultHubFile(cfg), { kind: "gate", template: t.id, gate: t.gate }, []);
+  assert.deepEqual(first.select, { kind: "server", name: "browser" });
+  assert.deepEqual(first.file.servers.browser, t.gate);
+  assert.notEqual(first.file.servers.browser, t.gate, "a copy, not the template itself");
+  const second = addToConfig(first.file, { kind: "gate", template: t.id, gate: t.gate }, []);
+  assert.equal(second.select.name, "browser2");
 });
