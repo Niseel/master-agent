@@ -7,6 +7,7 @@ import { RULE_KEYS } from "@agenthub/core/cards";
 import type { Field, Gate, HubFile } from "@agenthub/core/hub-config";
 import type { ToolInfo } from "@agenthub/core/tool-list";
 import * as api from "./api.ts";
+import type { ModelInfo } from "@agenthub/core/models";
 import { DRAG_TYPE } from "./Graph.tsx";
 import type { CatalogItem, ConfigView } from "./state.ts";
 
@@ -305,7 +306,56 @@ export function GateForm({ name, config, runtime, onSave }: { name: string; conf
   );
 }
 
-export function AgentForm({ name, config, problem, onSave }: { name: string; config: ConfigView; problem: string | null; onSave: (file: HubFile) => void }) {
+/**
+ * Model + reasoning effort pickers (feedback 2026-12-01: no UI to choose them). `inherit` names what an empty choice
+ * means. A model not in the list (typed before, or the list failed) stays selectable. Effort shows only for a model
+ * that has efforts.
+ */
+export function ModelPicker({ models, model, effort, inherit, onChange, disabled }: {
+  models: ModelInfo[];
+  model?: string;
+  effort?: string;
+  inherit: string;
+  onChange: (model: string | undefined, effort: string | undefined) => void;
+  disabled?: boolean;
+}) {
+  const m = models.find((x) => x.id === model);
+  const efforts = model ? (m?.efforts ?? []) : [...new Set(models.flatMap((x) => x.efforts))];
+  return (
+    <div className="model-picker">
+      <label>
+        Model
+        <select value={model ?? ""} disabled={disabled} onChange={(e) => {
+          const next = models.find((x) => x.id === e.target.value);
+          onChange(e.target.value || undefined, next && effort && !next.efforts.includes(effort) ? undefined : effort);
+        }}>
+          <option value="">Mặc định ({inherit})</option>
+          {model && !m && <option value={model}>{model}</option>}
+          {models.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {efforts.length > 0 && (
+        <label>
+          Effort
+          <select value={effort ?? ""} disabled={disabled} onChange={(e) => onChange(model, e.target.value || undefined)}>
+            <option value="">Mặc định{m?.defaultEffort ? ` (${m.defaultEffort})` : ""}</option>
+            {efforts.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+export function AgentForm({ name, config, problem, onSave, models = [] }: { name: string; config: ConfigView; problem: string | null; onSave: (file: HubFile) => void; models?: ModelInfo[] }) {
   const entry = config.file.agents[name];
   const kind = config.agentKinds.find((k) => k.preset === entry?.preset);
   const [draft, setDraft] = useState(entry);
@@ -372,13 +422,16 @@ export function AgentForm({ name, config, problem, onSave }: { name: string; con
           </label>
         </>
       )}
+      <ModelPicker
+        models={models}
+        model={draft.model}
+        effort={draft.effort}
+        inherit="theo lượt chạy"
+        onChange={(model, effort) => setDraft({ ...draft, model, effort })}
+      />
+      <Help f={{ what: "Model và mức suy luận (effort) riêng của agent này.", fill: "Chọn trong danh sách, hoặc để \"theo lượt chạy\" (thanh trên).", where: "Danh sách lấy từ Copilot đang đăng nhập; effort chỉ hiện với model hỗ trợ.", why: "Việc đọc đơn giản dùng model rẻ hơn; eval cho biết model nào đủ tốt." }} />
       <details>
         <summary>Nâng cao</summary>
-        <label>
-          Model
-          <input value={draft.model ?? ""} placeholder="để trống = mặc định" maxLength={100} onChange={(e) => setDraft({ ...draft, model: e.target.value || undefined })} />
-          <Help f={{ what: "Model chạy agent này.", fill: "Tên model Copilot cho phép, hoặc để trống.", where: "Bộ chọn model của Copilot Chat trong VS Code.", why: "Việc đọc đơn giản dùng model rẻ hơn; eval cho biết model nào đủ tốt." }} />
-        </label>
         {!custom && (
           <label>
             Việc cần đọc (thay lời giao có sẵn)

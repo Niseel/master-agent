@@ -103,3 +103,23 @@ test("buildAgents: the board's direct read goes through the agent's own ADO gate
   assert.ok(board.readTools.includes("ado2-wit_query") && board.readTools.includes("ado2-wit_work_item"));
   assert.equal(buildAgents(c, defaultHubFile(c)).find((a) => a.name === "adorepo-reader")!.prefetchBoard, undefined);
 });
+
+test("hub file: node positions and agent effort are optional; an old file still parses", async () => {
+  const { HubFile } = await import("../src/hub-config.ts");
+  const old = HubFile.parse({ servers: {}, agents: {} });
+  assert.deepEqual(old.layout, {});
+  const f = HubFile.parse({ servers: {}, agents: { a: { servers: [], effort: "low" } }, layout: { "agent:a": { x: 10, y: -5 } } });
+  assert.deepEqual([f.layout["agent:a"], f.agents.a.effort], [{ x: 10, y: -5 }, "low"]);
+  assert.equal(HubFile.safeParse({ servers: {}, agents: {}, layout: { o: { x: "1", y: 2 } } }).success, false);
+  assert.equal(HubFile.safeParse({ servers: {}, agents: { a: { servers: [], effort: "LOW; rm" } } }).success, false);
+});
+
+test("models: SDK entries become picker entries; an effort goes only to a model that takes it", async () => {
+  const { toModelInfo, effortFor } = await import("../src/models.ts");
+  const m = toModelInfo({ id: "x", name: "X", supportedReasoningEfforts: ["low", "high"], defaultReasoningEffort: "low" });
+  assert.deepEqual(m, { id: "x", name: "X", efforts: ["low", "high"], defaultEffort: "low" });
+  assert.deepEqual(toModelInfo({ id: "y", supportedReasoningEfforts: ["low"], capabilities: { supports: { reasoningEffort: false } } }).efforts, []);
+  assert.equal(effortFor(m, "high"), "high");
+  assert.equal(effortFor(m, "max"), undefined);
+  assert.equal(effortFor(undefined, "max"), "max");
+});

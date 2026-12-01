@@ -144,6 +144,9 @@ export interface Call {
   error?: string;
   denied?: boolean;
   hint?: string | null;
+  /** What the tool was called with, and its answer (text, cut by the runtime). For opening a call to debug it. */
+  args?: unknown;
+  result?: string;
 }
 export interface AgentView {
   status: NodeStatus;
@@ -200,7 +203,7 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
         if (agent) Object.assign(agent, { status: "running", startedAt: at });
         break;
       case "tool.started": {
-        const call: Call = { callId: ev.callId, agent: ev.agent, server: ev.server, tool: ev.tool, startedAt: at };
+        const call: Call = { callId: ev.callId, agent: ev.agent, server: ev.server, tool: ev.tool, startedAt: at, ...(ev.args !== undefined ? { args: ev.args } : {}) };
         calls.set(ev.callId, call);
         agent?.calls.push(call);
         const srv = view.servers[ev.server];
@@ -212,7 +215,7 @@ export function derive(agents: AgentInfo[], events: Timed[]): View {
       case "tool.completed": {
         const call = calls.get(ev.callId);
         if (!call) break;
-        Object.assign(call, { endedAt: at, ok: ev.ok, error: ev.error });
+        Object.assign(call, { endedAt: at, ok: ev.ok, error: ev.error, ...(ev.result !== undefined ? { result: ev.result } : {}) });
         const srv = view.servers[call.server];
         const edge = view.edges[`${call.agent}>${call.server}`];
         if (srv) srv.active = Math.max(0, srv.active - 1);

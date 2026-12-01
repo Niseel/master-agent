@@ -4,8 +4,10 @@ import * as api from "./api.ts";
 import { startTour } from "./tour.ts";
 import { RULE_KEYS } from "@agenthub/core/cards";
 import { Cards } from "./Cards.tsx";
-import { AgentForm, Catalog, GateForm, RulesForm } from "./Config.tsx";
+import { AgentForm, Catalog, GateForm, ModelPicker, RulesForm } from "./Config.tsx";
 import { Graph, SERVER_LABEL, STATUS_LABEL, type Selection } from "./Graph.tsx";
+import { Workspace } from "./Split.tsx";
+import { Copy } from "./Copy.tsx";
 import { addToConfig, authState, derive, windowFromText, type Call, type CatalogItem, type Snapshot, type View } from "./state.ts";
 
 /** Node titles: the user's name for it, else the preset's. */
@@ -45,6 +47,25 @@ export function App() {
   /** Agents not to run this time (all run by default). */
   const [skip, setSkip] = useState<string[]>([]);
   const [budget, setBudget] = useState<number | null>(null);
+  /** Model / effort for the whole run (an agent's own setting wins), remembered in this browser. */
+  const [models, setModels] = useState<api.ModelInfo[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [runModel, setRunModel] = useState<{ model?: string; effort?: string }>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("agenthub.runModel") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    void api.models().then((r) => (setModels(r.models), setModelsError(r.error ?? null))).catch(() => {});
+  }, []);
+  const chooseModel = (model?: string, effort?: string) => {
+    setRunModel({ model, effort });
+    try {
+      localStorage.setItem("agenthub.runModel", JSON.stringify({ model, effort }));
+    } catch {}
+  };
   const [copied, setCopied] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   /** Sign-in output per gate (device code, link, CLI lines). */
@@ -117,7 +138,7 @@ export function App() {
   const chosen = snap ? snap.agents.filter((a) => !skip.includes(a.name)) : [];
   const minBudget = chosen.filter((a) => !a.missingConfig).length * (snap?.minSessionCredits ?? 30);
   const cap = budget ?? snap?.maxAiCredits ?? 150;
-  const start = () => act(() => api.run(prompt.trim() || "check việc", { window: timeWindow, agents: chosen.map((a) => a.name), budget: cap }));
+  const start = () => act(() => api.run(prompt.trim() || "check việc", { window: timeWindow, agents: chosen.map((a) => a.name), budget: cap, ...runModel }));
   const exportMd = () =>
     act(async () => {
       const md = await api.exportMarkdown();
@@ -190,6 +211,8 @@ export function App() {
           <details className="run-agents" data-tour="agents">
             <summary>
               Agent {chosen.length}/{snap.agents.length}
+              {runModel.model ? ` · ${models.find((m) => m.id === runModel.model)?.name ?? runModel.model}` : ""}
+              {runModel.effort ? ` · ${runModel.effort}` : ""}
             </summary>
             <div className="dropdown">
               {snap.agents.map((a) => (
@@ -203,11 +226,14 @@ export function App() {
                   {a.displayName}
                 </label>
               ))}
-              <label title="Trần AI Credits cho lượt này. Mỗi agent cần tối thiểu 30 (giới hạn của runtime); đây là trần, không phải số tiêu.">
+              <label className="budget" title="Trần AI Credits cho lượt này. Mỗi agent cần tối thiểu 30 (giới hạn của runtime); đây là trần, không phải số tiêu.">
                 Trần credit
                 <input type="number" min={1} max={1000} value={cap} disabled={running} onChange={(e) => setBudget(Number(e.target.value) || null)} />
               </label>
               {snap.runtime !== "mock" && cap < minBudget && <div className="call-error">Cần ít nhất {minBudget} cho {chosen.length} agent</div>}
+              <ModelPicker models={models} model={runModel.model} effort={runModel.effort} inherit="của Copilot" disabled={running} onChange={chooseModel} />
+              <div className="muted small-note">Agent có model riêng (tab Cấu hình) giữ model đó.</div>
+              {modelsError && <div className="call-error">{modelsError}</div>}
             </div>
           </details>
           {running ? (
@@ -268,106 +294,145 @@ export function App() {
         </div>
       )}
 
-      <main className="main">
-        <section className="graph" aria-label="Sơ đồ agent" data-tour="graph">
-          <Graph
-            file={snap.config.file}
-            problems={Object.fromEntries(snap.agents.map((a) => [a.name, a.missingConfig]))}
-            labels={nodeLabels(snap)}
-            view={view}
-            running={running}
-            selection={selection}
-            onSelect={(s) => (setSelection(s), setTab(tab === "auth" ? "detail" : tab))}
-            onChange={saveConfig}
-            onDropItem={(data) => addItem(JSON.parse(data) as CatalogItem)}
-          />
-          <button className="add-node" onClick={() => setCatalogOpen(!catalogOpen)} disabled={running} data-tour="catalog">
-            ＋ Thêm cổng / agent
-          </button>
-          {catalogOpen && <Catalog config={snap.config} onAdd={addItem} onClose={() => setCatalogOpen(false)} />}
-        </section>
-        <aside className="panel" data-tour="panel">
-          <nav className="tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "detail"} onClick={() => setTab("detail")}>
-              Chi tiết
+      <Workspace
+        graph={
+          <section className="graph" aria-label="Sơ đồ agent" data-tour="graph">
+            <Graph
+              file={snap.config.file}
+              problems={Object.fromEntries(snap.agents.map((a) => [a.name, a.missingConfig]))}
+              labels={nodeLabels(snap)}
+              view={view}
+              running={running}
+              selection={selection}
+              onSelect={(s) => (setSelection(s), setTab(tab === "auth" ? "detail" : tab))}
+              onChange={saveConfig}
+              onDropItem={(data) => addItem(JSON.parse(data) as CatalogItem)}
+            />
+            <button className="add-node" onClick={() => setCatalogOpen(!catalogOpen)} disabled={running} data-tour="catalog">
+              ＋ Thêm cổng / agent
             </button>
-            <button role="tab" aria-selected={tab === "config"} onClick={() => setTab("config")}>
-              Cấu hình
-            </button>
-            <button role="tab" aria-selected={tab === "auth"} onClick={() => setTab("auth")}>
-              Đăng nhập
-            </button>
-          </nav>
-          <div className="tab-body">
-            {tab === "detail" && <Detail snap={snap} view={view} selection={selection} />}
-            {tab === "config" &&
-              (selection.kind === "server" ? (
-                <GateForm name={selection.name} config={snap.config} runtime={snap.runtime} onSave={saveConfig} />
-              ) : selection.kind === "agent" ? (
-                <AgentForm name={selection.name} config={snap.config} problem={snap.agents.find((a) => a.name === selection.name)?.missingConfig ?? null} onSave={saveConfig} />
-              ) : (
-                <RulesForm config={snap.config} onSave={saveConfig} />
-              ))}
-            {tab === "auth" && (
-              <AuthPanel
-                auth={auth}
-                view={view}
-                snap={snap}
-                busy={authBusy}
-                onCheck={checkAuth}
-                logins={logins}
-                onLogin={(key, deviceCode) => {
-                  setLogins((all) => ({ ...all, [key]: { lines: ["Đang mở…"] } }));
-                  void act(() => api.login(key, deviceCode));
-                }}
-                onLogout={(key, label) => {
-                  if (confirm(`Đăng xuất ${label}? Lệnh az / gh trên máy này cũng bị đăng xuất.`)) void act(() => api.logout(key));
-                }}
-                onOpenConfig={(key) => {
-                  setSelection({ kind: "server", name: key });
-                  setTab("config");
-                }}
-              />
-            )}
-          </div>
-        </aside>
-      </main>
-
-      <section className="report" aria-label="Việc cần làm" data-tour="report">
-        {copied && <div className="toast">Đã sao chép danh sách việc (Markdown)</div>}
-        <Cards
-          snap={snap}
-          running={running}
-          onMark={(key, change) => act(() => api.markCard(key, change))}
-          onRead={(key) => act(() => api.readCard(key))}
-          onExport={exportMd}
-          onSender={(list, sender) => {
-            const key = list === "vip" ? RULE_KEYS.vip : RULE_KEYS.muted;
-            const cur = snap.config.file.values[key] ?? "";
-            if (cur.split("\n").map((x) => x.trim()).includes(sender)) return;
-            saveConfig({ ...snap.config.file, values: { ...snap.config.file.values, [key]: [cur.trim(), sender].filter(Boolean).join("\n") } });
-          }}
-        />
-      </section>
+            {catalogOpen && <Catalog config={snap.config} onAdd={addItem} onClose={() => setCatalogOpen(false)} />}
+          </section>
+        }
+        panel={
+          <aside className="panel" data-tour="panel">
+            <nav className="tabs" role="tablist">
+              <button role="tab" aria-selected={tab === "detail"} onClick={() => setTab("detail")}>
+                Chi tiết
+              </button>
+              <button role="tab" aria-selected={tab === "config"} onClick={() => setTab("config")}>
+                Cấu hình
+              </button>
+              <button role="tab" aria-selected={tab === "auth"} onClick={() => setTab("auth")}>
+                Đăng nhập
+              </button>
+            </nav>
+            <div className="tab-body">
+              {tab === "detail" && <Detail snap={snap} view={view} selection={selection} />}
+              {tab === "config" &&
+                (selection.kind === "server" ? (
+                  <GateForm name={selection.name} config={snap.config} runtime={snap.runtime} onSave={saveConfig} />
+                ) : selection.kind === "agent" ? (
+                  <AgentForm name={selection.name} config={snap.config} problem={snap.agents.find((a) => a.name === selection.name)?.missingConfig ?? null} onSave={saveConfig} models={models} />
+                ) : (
+                  <RulesForm config={snap.config} onSave={saveConfig} />
+                ))}
+              {tab === "auth" && (
+                <AuthPanel
+                  auth={auth}
+                  view={view}
+                  snap={snap}
+                  busy={authBusy}
+                  onCheck={checkAuth}
+                  logins={logins}
+                  onLogin={(key, deviceCode) => {
+                    setLogins((all) => ({ ...all, [key]: { lines: ["Đang mở…"] } }));
+                    void act(() => api.login(key, deviceCode));
+                  }}
+                  onLogout={(key, label) => {
+                    if (confirm(`Đăng xuất ${label}? Lệnh az / gh trên máy này cũng bị đăng xuất.`)) void act(() => api.logout(key));
+                  }}
+                  onOpenConfig={(key) => {
+                    setSelection({ kind: "server", name: key });
+                    setTab("config");
+                  }}
+                />
+              )}
+            </div>
+          </aside>
+        }
+        output={
+          <section className="report" aria-label="Việc cần làm" data-tour="report">
+            {copied && <div className="toast">Đã sao chép danh sách việc (Markdown)</div>}
+            <Cards
+              snap={snap}
+              running={running}
+              onMark={(key, change) => act(() => api.markCard(key, change))}
+              onRead={(key) => act(() => api.readCard(key))}
+              onExport={exportMd}
+              onSender={(list, sender) => {
+                const key = list === "vip" ? RULE_KEYS.vip : RULE_KEYS.muted;
+                const cur = snap.config.file.values[key] ?? "";
+                if (cur.split("\n").map((x) => x.trim()).includes(sender)) return;
+                saveConfig({ ...snap.config.file, values: { ...snap.config.file.values, [key]: [cur.trim(), sender].filter(Boolean).join("\n") } });
+              }}
+            />
+          </section>
+        }
+      />
     </div>
   );
 }
 
+/** Pretty JSON when the text is JSON (an MCP answer is often JSON inside a text block), else the text as it is. */
+function pretty(v: unknown): string {
+  if (typeof v !== "string") return JSON.stringify(v, null, 2) ?? "";
+  try {
+    const o = JSON.parse(v) as { content?: { type?: string; text?: string }[] };
+    // MCP result object: show its text blocks, each parsed when it is JSON.
+    if (Array.isArray(o?.content)) return o.content.map((c) => (typeof c.text === "string" ? pretty(c.text) : JSON.stringify(c, null, 2))).join("\n\n");
+    return JSON.stringify(o, null, 2);
+  } catch {
+    return v;
+  }
+}
+
+/** One tool call; opens to show its input and output, each with a copy button (feedback 2026-12-01: debug). */
 function CallRow({ c, t0, shownAbove }: { c: Call; t0?: number; shownAbove?: string }) {
   const state = c.endedAt === undefined ? "…" : c.denied ? "⛔" : c.error ? "✗" : "✓";
+  const input = c.args === undefined ? "" : pretty(c.args);
+  const output = c.result === undefined ? "" : pretty(c.result);
+  const all = () => [`${c.server}/${c.tool} ${state}`, `Input:\n${input || "(không có)"}`, `Output:\n${output || c.error || "(không có)"}`].join("\n\n");
   return (
     <li className={`call ${c.denied ? "denied" : c.error ? "err" : ""}`}>
-      <div className="call-line">
-        <span className="call-state">{state}</span>
-        <code>
-          {c.server}/{c.tool}
-        </code>
-        <span className="muted">
-          {t0 !== undefined ? `+${secs(c.startedAt - t0)}` : ""}
-          {c.endedAt !== undefined ? ` · ${secs(c.endedAt - c.startedAt)}` : ""}
-        </span>
-      </div>
-      {c.error && <div className="call-error">{c.denied ? "Gate chặn: tool không có trong allowlist" : c.error}</div>}
+      <details>
+        <summary className="call-line">
+          <span className="call-state">{state}</span>
+          <code>
+            {c.server}/{c.tool}
+          </code>
+          <span className="muted">
+            {t0 !== undefined ? `+${secs(c.startedAt - t0)}` : ""}
+            {c.endedAt !== undefined ? ` · ${secs(c.endedAt - c.startedAt)}` : ""}
+          </span>
+          <Copy text={all} label="Sao chép lời gọi (tool, input, output)" />
+        </summary>
+        <div className="call-io">
+          <div className="io-head">
+            Input <Copy text={input} label="Sao chép input" />
+          </div>
+          <pre>{input || "(không có tham số ghi lại)"}</pre>
+          <div className="io-head">
+            Output {output && <Copy text={output} label="Sao chép output" />}
+          </div>
+          <pre>{output || (c.endedAt === undefined ? "Đang chạy…" : c.error ? "(lỗi, xem dưới)" : "(không có kết quả ghi lại)")}</pre>
+        </div>
+      </details>
+      {c.error && (
+        <div className="call-error">
+          {c.denied ? "Gate chặn: tool không có trong allowlist" : c.error} <Copy text={c.error} label="Sao chép lỗi" />
+        </div>
+      )}
       {c.hint && c.error !== shownAbove && <div className="hint">→ {c.hint}</div>}
     </li>
   );
@@ -392,10 +457,14 @@ function Detail({ snap, view, selection }: { snap: Snapshot; view: View; selecti
         {view.orchestratorError && <p className="call-error">{view.orchestratorError}</p>}
         {view.orchestratorMessages.length > 0 && (
           <>
-            <h4>Thông báo</h4>
+            <h4 className="row-tools">
+              Thông báo <Copy text={() => view.orchestratorMessages.join("\n")} label="Sao chép mọi thông báo" />
+            </h4>
             <ul className="messages">
               {view.orchestratorMessages.map((m, i) => (
-                <li key={i}>{m}</li>
+                <li key={i}>
+                  {m} <Copy text={m} />
+                </li>
               ))}
             </ul>
           </>
@@ -445,7 +514,9 @@ function Detail({ snap, view, selection }: { snap: Snapshot; view: View; selecti
       </dl>
       {av.error && (
         <div className="problem">
-          <div className="call-error">{av.error}</div>
+          <div className="call-error">
+            {av.error} <Copy text={av.error} label="Sao chép lỗi" />
+          </div>
           {av.hint && <div className="hint">→ {av.hint}</div>}
         </div>
       )}
@@ -453,14 +524,28 @@ function Detail({ snap, view, selection }: { snap: Snapshot; view: View; selecti
       <ul className="calls">{av.calls.map((c) => <CallRow key={c.callId} c={c} t0={av.startedAt} shownAbove={av.error} />)}</ul>
       {av.messages.length > 0 && (
         <>
-          <h4>Thông báo</h4>
-          <ul className="messages">{av.messages.map((m, i) => <li key={i}>{m}</li>)}</ul>
+          <h4 className="row-tools">
+            Thông báo <Copy text={() => av.messages.join("\n")} label="Sao chép mọi thông báo" />
+          </h4>
+          <ul className="messages">
+            {av.messages.map((m, i) => (
+              <li key={i}>
+                {m} <Copy text={m} />
+              </li>
+            ))}
+          </ul>
         </>
       )}
       {av.modelTexts.length > 0 && (
         <details className="model-texts">
           <summary>Lời của model ({av.modelTexts.length})</summary>
-          <ul className="messages">{av.modelTexts.map((m, i) => <li key={i}>{m}</li>)}</ul>
+          <ul className="messages">
+            {av.modelTexts.map((m, i) => (
+              <li key={i}>
+                {m} <Copy text={m} />
+              </li>
+            ))}
+          </ul>
         </details>
       )}
     </div>
@@ -514,7 +599,9 @@ function AuthPanel({
                 </b>
                 <span className={`chip auth ${st}`}>{AUTH_LABEL[st]}</span>
               </div>
-              <div className="muted">{a.detail}</div>
+              <div className="muted">
+                {a.detail} <Copy text={a.detail} />
+              </div>
               {st !== a.status && <div className="muted">Đã gọi tool thành công trong lượt chạy này.</div>}
               {h && <div className="hint">→ {h}</div>}
               {failedRun && snap.status !== "idle" && (
@@ -553,7 +640,7 @@ function AuthPanel({
                 <div className="login-out">
                   {lg.code && (
                     <div className="device-code">
-                      Mã: <b>{lg.code}</b>{" "}
+                      Mã: <b>{lg.code}</b> <Copy text={lg.code} label="Sao chép mã" />{" "}
                       {lg.url && (
                         <a href={lg.url} target="_blank" rel="noopener noreferrer">
                           Mở trang nhập mã ↗
@@ -566,6 +653,9 @@ function AuthPanel({
                       Mở trang đăng nhập ↗
                     </a>
                   )}
+                  <div className="row-tools">
+                    <Copy text={() => lg.lines.join("\n")} label="Sao chép kết quả lệnh" />
+                  </div>
                   <pre>{lg.lines.join("\n")}</pre>
                   {lg.done && <div className={lg.ok ? "ok" : "call-error"}>{lg.ok ? "Xong. Đã kiểm lại trạng thái." : "Chưa xong, xem thông báo trên."}</div>}
                 </div>

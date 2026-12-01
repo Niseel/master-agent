@@ -53,6 +53,8 @@ export const AgentEntry = z.object({
   /** When an item is a to-do; replaces the preset's. */
   todoRule: z.string().max(2000).optional(),
   model: z.string().max(100).optional(),
+  /** Reasoning effort for this agent's model (e.g. "low"); absent = the run's choice, else the model's default. */
+  effort: z.string().regex(/^[a-z][a-z-]{0,19}$/).optional(),
   enabled: z.boolean().optional(),
 });
 export type AgentEntry = z.infer<typeof AgentEntry>;
@@ -72,6 +74,8 @@ export const HubFile = z.object({
   values: z.record(z.string(), z.string().max(2000)).default({}),
   /** Servers imported from mcp.json, not on the canvas yet. */
   catalog: z.record(z.string().regex(KEY), Gate).default({}),
+  /** Node positions the user dragged on the graph, by node id (`agent:<name>`, `server:<key>`, `orchestrator`). */
+  layout: z.record(z.string().max(200), z.object({ x: z.number().finite(), y: z.number().finite() })).default({}),
 });
 export type HubFile = z.infer<typeof HubFile>;
 
@@ -87,6 +91,7 @@ export function defaultHubFile(cfg: HubConfig): HubFile {
     inputs: [],
     values: {},
     catalog: {},
+    layout: {},
   };
 }
 
@@ -203,6 +208,7 @@ export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
         mcpServers,
         readTools,
         model: e.model ?? base?.model,
+        effort: e.effort ?? base?.effort,
         // Enrich through this agent's own ADO gate (its key may not be "ado").
         enrichWorkItems: base?.enrichWorkItems ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
         prefetchMail: base?.prefetchMail ? e.servers.find((k) => file.servers[k]?.preset === "workiq") : undefined,

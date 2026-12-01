@@ -180,10 +180,15 @@ test("server: run options are checked; card marks persist; the to-do list export
     assert.equal((await post("/api/run", { window: "1y" })).status, 400);
     assert.equal((await post("/api/run", { agents: [] })).status, 400, "at least one agent");
     assert.equal((await post("/api/run", { budget: -1 })).status, 400);
+    assert.equal((await post("/api/run", { model: "a b;c" })).status, 400);
+    assert.equal((await post("/api/run", { effort: "HIGH" })).status, 400);
     assert.equal((await fetch(`${base}/api/export.md`)).status, 404, "no report yet");
+    const models = (await (await fetch(`${base}/api/models`)).json()) as { models: { id: string; efforts: string[] }[] };
+    assert.ok(models.models.some((m) => m.efforts.length), "runtime mock: the sample list, one with efforts");
 
-    const { done } = await hub.start("check việc", { window: "3d", agents: ["board-reader", "comms-reader"] });
+    const { done } = await hub.start("check việc", { window: "3d", agents: ["board-reader", "comms-reader"], model: "mock-reasoning", effort: "low" });
     await done;
+    assert.ok(hub.events.some((e) => e.type === "message" && e.agent === "orchestrator" && e.text.startsWith("Model của lượt: mock-reasoning, effort low")));
     assert.ok(!hub.events.some((e) => "agent" in e && e.agent === "code-reader"), "only the chosen agents run");
     const card = hub.report!.report.cards.find((c) => c.key === "ado:1234")!;
     assert.ok(hub.report!.report.cards.some((c) => c.related.includes("ado:1234")), "the chat about it links to it");

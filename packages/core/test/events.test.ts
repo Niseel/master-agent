@@ -38,3 +38,15 @@ test("errors, budget and messages", () => {
   assert.equal(mapSdkEvent("a", ev("assistant.message", { content: '```json\n{"items":[]}\n```' })), null);
   assert.equal(mapSdkEvent("a", ev("assistant.message", { content: '[{"ref":"1"}]' })), null);
 });
+
+test("tool events carry the call's arguments and its answer, cut at RESULT_MAX", async () => {
+  const { mapSdkEvent, clipResult, RESULT_MAX } = await import("../src/events.ts");
+  const ev = (type: string, data: object) => ({ type, data, id: "1", timestamp: "", parentId: null }) as never;
+  assert.deepEqual(mapSdkEvent("a", ev("tool.execution_start", { toolCallId: "c1", toolName: "ado-wit_query", mcpServerName: "ado", mcpToolName: "wit_query", arguments: { action: "wiql" } })), {
+    type: "tool.started", agent: "a", server: "ado", tool: "wit_query", callId: "c1", args: { action: "wiql" },
+  });
+  assert.deepEqual(mapSdkEvent("a", ev("tool.execution_complete", { toolCallId: "c1", success: true, result: { content: "[1,2]" } })), { type: "tool.completed", callId: "c1", ok: true, result: "[1,2]" });
+  const long = clipResult("x".repeat(RESULT_MAX + 5));
+  assert.ok(long.startsWith("x".repeat(RESULT_MAX)) && long.endsWith("(cắt, còn 5 ký tự)"));
+  assert.equal(clipResult({ a: 1 }), '{\n  "a": 1\n}');
+});
