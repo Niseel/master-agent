@@ -3,6 +3,7 @@
  * Edges animate while a tool call is in flight, red after an error. Editing: draw an edge from an agent to a gate to
  * let the agent read through it; select an edge or node and press Delete to remove it; drop a catalog item to add it.
  */
+import { useState } from "react";
 import { Background, Handle, Position, ReactFlow, type Connection, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { HubFile } from "@agenthub/core/hub-config";
@@ -66,6 +67,9 @@ export function Graph(props: {
   onDropItem: (data: string) => void;
 }) {
   const { file, view, running, selection } = props;
+  // Positions while a node is being dragged; saved to the config file when the drag ends (feedback 2026-12-01).
+  const [dragging, setDragging] = useState<Record<string, { x: number; y: number }>>({});
+  const at = (id: string, auto: { x: number; y: number }) => dragging[id] ?? file.layout?.[id] ?? auto;
   const isSel = (s: Selection) => JSON.stringify(s) === JSON.stringify(selection);
   const agents = Object.entries(file.agents);
   const gates = Object.entries(file.servers);
@@ -77,7 +81,7 @@ export function Graph(props: {
     {
       id: "orchestrator",
       type: "hub",
-      position: { x: 0, y: mid(1) },
+      position: at("orchestrator", { x: 0, y: mid(1) }),
       deletable: false,
       data: { tag: "Hub", title: "Orchestrator", subtitle: `${agents.filter(([, e]) => e.enabled !== false).length} agent đọc song song`, status: orchStatus, meta: "", selected: isSel({ kind: "orchestrator" }) },
     },
@@ -90,7 +94,7 @@ export function Graph(props: {
     nodes.push({
       id: `agent:${name}`,
       type: "hub",
-      position: { x: 300, y: mid(agents.length) + i * rowH },
+      position: at(`agent:${name}`, { x: 300, y: mid(agents.length) + i * rowH }),
       data: { tag: "Agent", title: props.labels[`agent:${name}`]?.title ?? name, subtitle: props.labels[`agent:${name}`]?.sub ?? name, status: av?.status ?? "idle", meta, selected: isSel({ kind: "agent", name }), off, problem: props.problems[name] ?? undefined },
     });
     edges.push({ id: `o>${name}`, source: "orchestrator", target: `agent:${name}`, deletable: false, animated: av?.status === "running", className: av && (av.status === "failed" || av.status === "needs-action") ? "edge-error" : undefined });
@@ -104,7 +108,7 @@ export function Graph(props: {
     nodes.push({
       id: `server:${key}`,
       type: "hub",
-      position: { x: 620, y: mid(gates.length) + i * rowH },
+      position: at(`server:${key}`, { x: 620, y: mid(gates.length) + i * rowH }),
       data: { tag: "MCP", title: props.labels[`server:${key}`]?.title ?? g.label ?? key, subtitle: props.labels[`server:${key}`]?.sub ?? `cổng ${key}`, status: sv?.status ?? "idle", meta: sv?.calls ? `${sv.calls} lần gọi` : "", selected: isSel({ kind: "server", name: key }) },
     });
   });
@@ -136,7 +140,16 @@ export function Graph(props: {
         nodeTypes={nodeTypes}
         fitView
         fitViewOptions={{ padding: 0.15 }}
-        nodesDraggable={false}
+        nodesDraggable={!running}
+        onNodesChange={(changes) => {
+          const moved = changes.flatMap((c) => (c.type === "position" && c.position ? [[c.id, c.position] as const] : []));
+          if (moved.length) setDragging((d) => ({ ...d, ...Object.fromEntries(moved) }));
+        }}
+        onNodeDragStop={(_, __, ns) => {
+          const moved = Object.fromEntries(ns.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }]));
+          edit((f) => void (f.layout = { ...f.layout, ...moved }));
+          setDragging({});
+        }}
         nodesConnectable={!running}
         deleteKeyCode={running ? null : ["Delete", "Backspace"]}
         isValidConnection={isLink}
@@ -154,6 +167,7 @@ export function Graph(props: {
           const what = [...gone.map((id) => id.replace("agent:", "agent ").replace("server:", "cổng ")), ...links.map((l) => `dây ${l.id.replace(">", " → ")}`)];
           if (!confirm(`Xoá ${what.join(", ")}?`)) return;
           edit((f) => {
+            for (const id of gone) delete f.layout?.[id];
             for (const id of gone) {
               if (id.startsWith("agent:")) delete f.agents[id.slice(6)];
               if (id.startsWith("server:")) {
@@ -175,6 +189,11 @@ export function Graph(props: {
       >
         <Background gap={20} size={1} />
       </ReactFlow>
+      {Object.keys(file.layout ?? {}).length > 0 && (
+        <button className="auto-layout" disabled={running} onClick={() => edit((f) => void (f.layout = {}))} title="Bỏ vị trí đã kéo, xếp node như mặc định">
+          Sắp xếp tự động
+        </button>
+      )}
     </div>
   );
 }

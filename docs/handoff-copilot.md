@@ -126,3 +126,21 @@ Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
    - Work IQ có trả `uniqueBody` không: mở chi tiết 1 card mail dài, nội dung gốc dài hơn ~255 ký tự là có (ghi có / không, không chép nội dung);
    - số card mail / Teams / board không có ô Eisenhower đúng hoặc ghi "Model không chấm mục này" (chỉ số).
 3. Ghi kết quả vào `docs/work-feedback.md` mục "lần 16", dòng `[Work] Lần 16` trong `PLAN.md`; lỗi mới vào `docs/issues/`. Commit, push (chỉ `docs/`, `PLAN.md`).
+
+## 5. Lần 17 (chạy cùng lượt với lần 15–16 được): giao diện theo góp ý 2026-12-01
+
+Home đã làm (mock, 99 test xanh): bố cục mới (cột trái: sơ đồ trên, tab Chi tiết / Cấu hình / Đăng nhập dưới; cột phải:
+việc cần làm; đường chia kéo được, nút mũi tên thu gọn một khối), kéo thả node (lưu vào `agenthub.local.json`, nút
+"Sắp xếp tự động"), card đang mở nổi lên, lời gọi tool mở được để xem input / output, nút ⧉ sao chép ở nhiều nơi, chọn
+model + effort (thanh trên cho cả lượt, form agent cho riêng từng agent).
+
+Cần kiểm với Copilot công ty (0 credit trừ bước 3):
+1. `corepack pnpm dashboard`. Mở popup "Agent": ô Model có danh sách model thật không (ghi số model, có model nào có ô
+   Effort không, các mức effort). Lỗi thì chép dòng đỏ dưới ô (đã xoá dữ liệu thật).
+2. Kéo một node, tải lại trang: node có giữ chỗ không. Bấm "Sắp xếp tự động": về như cũ không.
+3. Chọn một model có effort, chọn effort, Chạy check việc. Ghi: Orchestrator → Thông báo có dòng "Model của lượt: …";
+   lượt chạy có lỗi về model / `reasoningEffort` không (chép dòng lỗi); credit so với lượt không chọn model.
+4. Bấm một agent → Tool đã gọi → mở một lời gọi: có Input và Output thật không. **Không chép nội dung vào repo**, chỉ
+   ghi có / không và cỡ (dài / bị cắt).
+5. Ghi vào `docs/work-feedback.md` mục "lần 17", dòng `[Work] Lần 17` trong `PLAN.md`.
+

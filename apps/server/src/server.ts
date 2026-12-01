@@ -3,6 +3,7 @@
  *   GET  /api/state               runtime, agents, run status, events so far ({at, event}), last report
  *   GET  /api/events              Server-Sent Events: `state` once, then `hub` ({at, event}) and `run` (status changes)
  *   GET  /api/auth                sign-in state per source (no tokens, no AI Credits)
+ *   GET  /api/models              models + reasoning efforts for the pickers (SDK listModels, no AI Credits)
  *   GET  /report                  last report as HTML (no scripts allowed)
  *   GET  /*                       the built dashboard (apps/web/dist, `pnpm dashboard`)
  *   GET  /api/export.md           the to-do list as Markdown
@@ -30,6 +31,7 @@ import { agentKinds, buildAgents, defaultHubFile, effectiveConfig, envValues, ga
 import { keychain, resolveInputs, type SecretStore } from "@agenthub/core/secrets";
 import { listGateTools } from "@agenthub/core/tool-list";
 import { markRead } from "@agenthub/core/gate-client";
+import { listModels, type ModelInfo } from "@agenthub/core/models";
 import { refOf } from "@agenthub/core/brief";
 import { cardsMarkdown, senderRules, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
 import type { HubConfig } from "@agenthub/core/config";
@@ -46,6 +48,9 @@ export interface RunOptions {
   agents?: string[];
   /** AI Credit cap for the run; the config value when omitted. */
   budget?: number;
+  /** Model and reasoning effort for the run (agents with their own keep theirs). */
+  model?: string;
+  effort?: string;
 }
 
 /** One run at a time. Holds the events so a browser that connects late sees the whole run. */
@@ -204,6 +209,18 @@ export class Hub {
     return checkGates(this.cfg, this.file, this.secrets);
   }
 
+  /** Models for the pickers (no AI Credits), asked once per server start; a failure is said, not cached. */
+  private modelList: Promise<ModelInfo[]> | null = null;
+  async models(): Promise<{ models: ModelInfo[]; error?: string }> {
+    this.modelList ??= listModels(this.cfg);
+    try {
+      return { models: await this.modelList };
+    } catch (e) {
+      this.modelList = null;
+      return { models: [], error: `Không lấy được danh sách model: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
   setSecret(id: unknown, value: unknown) {
     const input = this.file.inputs.find((i) => i.id === id && i.password);
     if (!input) throw new HttpError(400, "Không có ô bí mật này trong cấu hình");
@@ -278,7 +295,10 @@ export class Hub {
     const done = (async () => {
       try {
         const rt = (this.runtime = await createRuntime(this.cfg));
-        for await (const ev of rt.run({ prompt, agents, budget, window: opts.window ?? "24h" })) this.push(ev);
+        if (opts.model || opts.effort) {
+          this.push({ type: "message", agent: "orchestrator", text: `Model của lượt: ${opts.model ?? "mặc định"}${opts.effort ? `, effort ${opts.effort}` : ""} (agent có model riêng giữ model đó)` });
+        }
+        for await (const ev of rt.run({ prompt, agents, budget, window: opts.window ?? "24h", model: opts.model, effort: opts.effort })) this.push(ev);
       } catch (e) {
         this.push({ type: "agent.failed", agent: "orchestrator", error: e instanceof Error ? e.message : String(e) });
       } finally {
@@ -390,11 +410,19 @@ function parseSteps(todos: unknown): TodoStep[] {
 
 const WINDOWS = Object.keys(WINDOW_LABEL);
 function runOptions(body: Record<string, unknown>): RunOptions {
-  const { window, agents, budget } = body;
+  const { window, agents, budget, model, effort } = body;
+  if (model !== undefined && !(typeof model === "string" && /^[\w.:\/-]{1,100}$/.test(model))) throw new HttpError(400, "model không hợp lệ");
+  if (effort !== undefined && !(typeof effort === "string" && /^[a-z][a-z-]{0,19}$/.test(effort))) throw new HttpError(400, "effort không hợp lệ");
   if (window !== undefined && !(typeof window === "string" && WINDOWS.includes(window))) throw new HttpError(400, `window phải là một trong: ${WINDOWS.join(", ")}`);
   if (agents !== undefined && !(Array.isArray(agents) && agents.every((a) => typeof a === "string"))) throw new HttpError(400, "agents phải là danh sách tên agent");
   if (budget !== undefined && !(typeof budget === "number" && budget > 0 && budget <= 1000)) throw new HttpError(400, "budget phải là số từ 1 tới 1000");
-  return { window: window as Window | undefined, agents: agents as string[] | undefined, budget: budget as number | undefined };
+  return {
+    window: window as Window | undefined,
+    agents: agents as string[] | undefined,
+    budget: budget as number | undefined,
+    ...(model ? { model: model as string } : {}),
+    ...(effort ? { effort: effort as string } : {}),
+  };
 }
 const statesFile = (root: string) => path.join(process.env.AGENTHUB_REPORT_DIR || path.join(root, "reports"), "cards-state.json");
 
@@ -493,6 +521,7 @@ export function createHubServer(hub: Hub, webDir = path.join(hub.cfg.root, "apps
 
       if (route === "GET /api/state") return json(res, 200, hub.state());
       if (route === "GET /api/auth") return json(res, 200, await hub.auth());
+      if (route === "GET /api/models") return json(res, 200, await hub.models());
       if (route === "GET /report") {
         if (!hub.report) throw new HttpError(404, "Chưa có báo cáo: chạy check việc trước");
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": REPORT_CSP });

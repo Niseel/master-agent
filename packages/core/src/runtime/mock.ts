@@ -5,7 +5,7 @@ import { z } from "zod";
 import { windowDays } from "../agents.ts";
 import { AgentResult, dropEmpty, droppedText, fromCodes, refCodes } from "../brief.ts";
 import type { HubConfig } from "../config.ts";
-import type { HubEvent } from "../events.ts";
+import { clipResult, type HubEvent } from "../events.ts";
 import { LINKER } from "../links.ts";
 import { CHATS_URL, commsItems, mailMergeText, mergeRead, READ_OK, unreadMailUrls } from "../comms.ts";
 import { audit, DENIED_PREFIX, decide, denyHint } from "../security.ts";
@@ -76,6 +76,7 @@ export class MockRuntime implements AgentRuntime {
         const name = callAgent.get(ev.callId);
         if (!name) continue;
         callAgent.delete(ev.callId);
+        if (result !== undefined) (ev as { result?: string }).result = clipResult(result);
         const item = result !== undefined && byName.get(name)?.directRead ? workItemFrom(result) : null;
         if (item) {
           yield ev;

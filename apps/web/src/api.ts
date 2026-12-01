@@ -24,6 +24,8 @@ export interface RunOptions {
   window: string;
   agents: string[];
   budget: number;
+  model?: string;
+  effort?: string;
 }
 export const run = (prompt: string, opts: RunOptions) => post("/api/run", { prompt, ...opts });
 export const markCard = (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => post("/api/cards", { key, ...change });
@@ -44,6 +46,8 @@ export const listTools = async (key: string): Promise<ToolInfo[]> => (await post
 export const setSecret = (id: string, value: string) => post("/api/secrets", { id, value });
 export const login = (key: string, deviceCode = false) => post("/api/login", { key, deviceCode });
 export const logout = (key: string) => post("/api/logout", { key });
+export type { ModelInfo } from "@agenthub/core/models";
+export const models = async (): Promise<{ models: import("@agenthub/core/models").ModelInfo[]; error?: string }> => (await fetch("/api/models")).json();
 export const auth = async (): Promise<import("@agenthub/core/auth").AuthStatus[]> => (await fetch("/api/auth")).json();
 
 /** Live stream. Returns a close function. EventSource reconnects by itself; each reconnect resends `state`. */

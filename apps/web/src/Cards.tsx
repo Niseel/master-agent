@@ -1,7 +1,8 @@
 /** Check việc output: to-do cards (milestone-1 §5). Click a card for the original content, links and its todo list. */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Copy } from "./Copy.tsx";
 import { refOf } from "@agenthub/core/brief";
-import { QUADRANT_LABEL, senderRules, sinceLabel, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
+import { cardMarkdown, QUADRANT_LABEL, senderRules, sinceLabel, SOURCE_LABEL, viewCards, type CardView, type TodoStep } from "@agenthub/core/cards";
 import type { Reads, Snapshot } from "./state.ts";
 
 type Filter = "todo" | "done" | "hidden" | "other";
@@ -173,8 +174,13 @@ function CardItem({
   onOpen: (key: string) => void;
 }) {
   const sources = [...new Set(v.items.map((i) => SOURCE_LABEL[i.source]))];
+  const ref = useRef<HTMLLIElement>(null);
+  // An opened card is the output being read: bring it into view (feedback 2026-12-01).
+  useEffect(() => {
+    if (open) ref.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [open]);
   return (
-    <li className={`card q${v.quadrant}${open ? " open" : ""}`}>
+    <li ref={ref} className={`card q${v.quadrant}${open ? " open" : ""}`}>
       <button className="card-sum" aria-expanded={open} onClick={onToggle}>
         <div className="labels">
           <span className={`chip q${v.quadrant}`}>{QUADRANT_LABEL[v.quadrant]}</span>
@@ -234,7 +240,10 @@ function CardDetail({
   };
   return (
     <div className="card-detail">
-      {v.reason && <p className="reason">{v.reason}</p>}
+      <div className="row detail-tools">
+        {v.reason ? <p className="reason">{v.reason}</p> : <span />}
+        <Copy text={() => cardMarkdown(v)} label="Sao chép card (Markdown)" />
+      </div>
       <h4>Todo</h4>
       <ol className="steps">
         {steps.map((s, i) => (
@@ -273,11 +282,17 @@ function CardDetail({
             <b>
               {SOURCE_LABEL[i.source]} · {i.title}
             </b>
-            {http(i.link) && (
-              <a href={http(i.link)!} target="_blank" rel="noopener noreferrer">
-                Mở bản gốc ↗
-              </a>
-            )}
+            <span className="row-tools">
+              <code className="ref" title="Định danh của mục trong nguồn">{refOf(i)}</code>
+              <Copy text={refOf(i)} label="Sao chép ref" />
+              {http(i.link) && <Copy text={http(i.link)!} label="Sao chép link" />}
+              <Copy text={() => `${i.title}\n\n${i.detail || i.summary}`} label="Sao chép nội dung gốc" />
+              {http(i.link) && (
+                <a href={http(i.link)!} target="_blank" rel="noopener noreferrer">
+                  Mở bản gốc ↗
+                </a>
+              )}
+            </span>
           </div>
           <div className="origin-text">{i.detail || i.summary}</div>
           {(i.source === "outlook" || i.source === "teams") && <ReadMark at={reads.marked[refOf(i)]} error={reads.errors[refOf(i)]} source={SOURCE_LABEL[i.source]} onRetry={i.source === "outlook" ? () => onRead(v.key) : undefined} />}

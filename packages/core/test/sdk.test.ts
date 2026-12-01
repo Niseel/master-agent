@@ -54,14 +54,20 @@ function fakeClient(replies: Reply[] | ((prompt: string) => Reply), tool: (name:
   return { client, sends, requests };
 }
 
-async function run(agentName: string, fake: ReturnType<typeof fakeClient>, extra: string[] = [], ado = { org: "", project: "" }) {
+async function run(
+  agentName: string,
+  fake: ReturnType<typeof fakeClient>,
+  extra: string[] = [],
+  ado = { org: "", project: "" },
+  pick: { model?: string; effort?: string; agent?: { model?: string; effort?: string } } = {},
+) {
   const cfg = { ...(await loadConfig(root)), runtime: "byok" as const, byok: { apiKey: "", baseUrl: "" }, ado };
   const agents = readerAgents(cfg)
     .filter((a) => [agentName, ...extra].includes(a.name))
-    .map((a) => ({ ...a, missingConfig: undefined, mcpServers: Object.fromEntries(Object.keys(a.mcpServers).map((k) => [k, { type: "stdio", command: "none", tools: ["*"] }])) }));
+    .map((a) => ({ ...a, ...pick.agent, missingConfig: undefined, mcpServers: Object.fromEntries(Object.keys(a.mcpServers).map((k) => [k, { type: "stdio", command: "none", tools: ["*"] }])) }));
   const rt = new SdkRuntime(cfg, () => fake.client as never);
   const events: HubEvent[] = [];
-  for await (const e of rt.run({ prompt: "check việc", agents: agents as never, budget: 120, window: "24h", now: "2026-12-02T01:30:00Z" })) events.push(e);
+  for await (const e of rt.run({ prompt: "check việc", agents: agents as never, budget: 120, window: "24h", now: "2026-12-02T01:30:00Z", model: pick.model, effort: pick.effort })) events.push(e);
   return events;
 }
 
@@ -351,4 +357,32 @@ test("dequote cuts quoted mail and signatures; ago says times from now", async (
   assert.equal(ago(new Date(2026, 11, 1, 16, 10).toISOString(), now), "hôm qua 16:10");
   assert.equal(ago(new Date(2026, 10, 28, 9, 5).toISOString(), now), "4 ngày trước (28/11 09:05)");
   assert.equal(ago("không phải giờ", now), null);
+});
+
+test("model and effort: the run's choice reaches the session; an agent with its own model keeps it and only its own effort", async () => {
+  const seen: { model?: string; effort?: string }[] = [];
+  const spy = (fake: ReturnType<typeof fakeClient>) => {
+    const create = fake.client.createSession;
+    fake.client.createSession = async (o: Opts & { model?: string; inference?: { reasoningEffort?: string } }) => (seen.push({ model: o.model, effort: o.inference?.reasoningEffort }), create(o));
+    return fake;
+  };
+  await run("code-reader", spy(fakeClient([{ items: [] }])), [], undefined, { model: "m-run", effort: "high" });
+  await run("code-reader", spy(fakeClient([{ items: [] }])), [], undefined, { model: "m-run", effort: "high", agent: { model: "m-agent" } });
+  await run("code-reader", spy(fakeClient([{ items: [] }])), [], undefined, { model: "m-run", effort: "high", agent: { model: "m-agent", effort: "low" } });
+  await run("code-reader", spy(fakeClient([{ items: [] }])));
+  assert.deepEqual(seen, [
+    { model: "m-run", effort: "high" },
+    { model: "m-agent", effort: undefined },
+    { model: "m-agent", effort: "low" },
+    { model: undefined, effort: undefined },
+  ]);
+});
+
+test("a direct tool call carries its input and output to the UI (feedback 2026-12-01: open a call to debug it)", async () => {
+  const fake = fakeClient([PLACEHOLDER], graph({ mail: [MAIL[0]], chats: [] }));
+  const ev = await run("comms-reader", fake);
+  const started = ev.find((e) => e.type === "tool.started" && e.tool === "fetch") as { callId: string; args?: { entityUrls: string[] } };
+  assert.match(started.args!.entityUrls[0], /^\/me\/messages\?/);
+  const done = ev.find((e) => e.type === "tool.completed" && e.callId === started.callId) as { result?: string };
+  assert.match(done.result!, /Khách báo lỗi thanh toán/);
 });

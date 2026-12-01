@@ -11,6 +11,9 @@ export interface RunInput {
   window?: Window;
   /** End of the window (ISO); the eval pins it to the Task's time. Default: now. */
   now?: string;
+  /** Model and reasoning effort for this run; an agent's own setting wins (feedback 2026-12-01: pickers on the UI). */
+  model?: string;
+  effort?: string;
   /** Mock runtime only: scenario to replay instead of cfg.scenario (wit-reader uses `wit-reader`). */
   scenario?: string;
 }

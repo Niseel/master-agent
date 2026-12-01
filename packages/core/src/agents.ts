@@ -45,6 +45,8 @@ export interface AgentSpec {
   /** Sources this agent reads. With one, an item the model wrote without `source` gets it (brief.ts parseItems). */
   sources?: Source[];
   model?: string;
+  /** Reasoning effort for `model` (SDK `inference.reasoningEffort`); absent = the run's choice, else the model's default. */
+  effort?: string;
   /** Set when config is missing; the runtime reports the agent as failed without starting it. */
   missingConfig?: string;
 }

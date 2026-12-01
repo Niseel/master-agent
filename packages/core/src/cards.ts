@@ -205,6 +205,17 @@ const where = (c: Card) =>
   ].filter(Boolean).join(", ");
 
 /** The to-do list as Markdown, to paste anywhere (milestone-1 §5 "Xuất"). Hidden cards are left out. */
+/** One card as a Markdown list entry: title (linked), sources, summary, steps. Copy button on a card, and the export. */
+export function cardMarkdown(v: CardView): string {
+  const box = v.state === "done" ? "x" : " ";
+  const title = v.link && /^https?:\/\//.test(v.link) ? `[${v.title}](${v.link})` : v.title;
+  return [
+    `- [${box}] **${title}** (${where(v)})${v.state === "updated" ? " — cập nhật mới" : ""}`,
+    `  ${v.summary}`,
+    ...v.steps.map((s) => `  - [${s.done ? "x" : " "}] ${s.struck ? `~~${s.text}~~` : s.text}`),
+  ].join("\n");
+}
+
 export function cardsMarkdown(views: CardView[], date: string): string {
   const out = [`# Việc cần làm — ${date}`, ""];
   const todo = views.filter((v) => v.isTodo && !v.phishing && v.state !== "hidden");
@@ -212,12 +223,7 @@ export function cardsMarkdown(views: CardView[], date: string): string {
     const list = todo.filter((v) => v.quadrant === q);
     if (!list.length) continue;
     out.push(`## ${QUADRANT_LABEL[q]}`, "");
-    for (const v of list) {
-      const box = v.state === "done" ? "x" : " ";
-      const title = v.link && /^https?:\/\//.test(v.link) ? `[${v.title}](${v.link})` : v.title;
-      out.push(`- [${box}] **${title}** (${where(v)})${v.state === "updated" ? " — cập nhật mới" : ""}`, `  ${v.summary}`);
-      for (const s of v.steps) out.push(`  - [${s.done ? "x" : " "}] ${s.struck ? `~~${s.text}~~` : s.text}`);
-    }
+    for (const v of list) out.push(cardMarkdown(v));
     out.push("");
   }
   const phishing = views.filter((v) => v.phishing);

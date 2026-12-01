@@ -10,9 +10,10 @@ export type HubEvent =
   | { type: "agent.result"; agent: string; items: BriefItem[] }
   /** wit-reader: every field of one ADO work item. */
   | { type: "workitem.result"; agent: string; item: WorkItem }
-  /** `args` is set by the mock runtime only (scenario files). */
+  /** `args`: what the tool was called with; `result`: its answer as text, cut at RESULT_MAX (feedback 2026-12-01: open a
+   *  call to debug it). Kept in the run's events only (memory, the live stream), never written to disk. */
   | { type: "tool.started"; agent: string; server: string; tool: string; callId: string; args?: unknown }
-  | { type: "tool.completed"; callId: string; ok: boolean; error?: string }
+  | { type: "tool.completed"; callId: string; ok: boolean; error?: string; result?: string }
   | { type: "usage"; agent?: string; usedAiCredits: number; maxAiCredits: number }
   /** Agent Hub's own notes on an agent (the "Thông báo" list). */
   | { type: "message"; agent: string; text: string }
@@ -35,6 +36,7 @@ export function mapSdkEvent(agent: string, ev: SessionEvent): HubEvent | null {
         server: d.mcpServerName ?? "builtin",
         tool: d.mcpToolName ?? d.toolName,
         callId: d.toolCallId,
+        ...(d.arguments !== undefined ? { args: d.arguments } : {}),
       };
     }
     case "tool.execution_complete":
@@ -43,6 +45,7 @@ export function mapSdkEvent(agent: string, ev: SessionEvent): HubEvent | null {
         callId: ev.data.toolCallId,
         ok: ev.data.success,
         ...(ev.data.error ? { error: ev.data.error.message } : {}),
+        ...(ev.data.result?.content ? { result: clipResult(ev.data.result.content) } : {}),
       };
     case "session.error":
       return { type: "agent.failed", agent, error: ev.data.message };
@@ -65,6 +68,13 @@ export function mapSdkEvent(agent: string, ev: SessionEvent): HubEvent | null {
     default:
       return null;
   }
+}
+
+export const RESULT_MAX = 20_000;
+/** A tool answer as text (an MCP result object, JSON or text), at most RESULT_MAX characters. */
+export function clipResult(v: unknown): string {
+  const t = typeof v === "string" ? v : JSON.stringify(v, null, 2) ?? "";
+  return t.length > RESULT_MAX ? `${t.slice(0, RESULT_MAX)}\n… (cắt, còn ${t.length - RESULT_MAX} ký tự)` : t;
 }
 
 /** A model message without its ``` blocks and without a JSON object or list that makes up the rest of it. */

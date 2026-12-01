@@ -21,7 +21,7 @@ import {
   type BoardWorkItem,
 } from "../wit.ts";
 import type { HubConfig } from "../config.ts";
-import { mapSdkEvent, type HubEvent } from "../events.ts";
+import { clipResult, mapSdkEvent, type HubEvent } from "../events.ts";
 import { LINKER, LinkResult, linkPrompt } from "../links.ts";
 import { audit, decide, denyHint, wireName } from "../security.ts";
 import { EventQueue, type AgentRuntime, type RunInput } from "./index.ts";
@@ -45,6 +45,14 @@ const ENTRA_MCP: Record<string, { scope: string; configDirEnv: string }> = {
  * SDK v2 client. `coding-agent` is the v1 default mode (v2 makes it explicit); built-in tools stay hidden by each
  * session's `tools.availableTools`. Spawned stdio keeps v1's separate runtime process (v2 defaults to in-process).
  */
+/**
+ * SDK options with the reasoning effort added (`inference.reasoningEffort`, next to byok's providers). An agent with its
+ * own model only takes its own effort: the run's effort was chosen for the run's model.
+ */
+export function withEffort(opts: Pick<CreateSessionOptions, "inference" | "github">, effort: string | undefined): Pick<CreateSessionOptions, "inference" | "github"> {
+  return effort ? { ...opts, inference: { ...opts.inference, reasoningEffort: effort } } : opts;
+}
+
 export const newClient = () => new CopilotClient({ mode: "coding-agent", runtime: RuntimeConnection.forSpawnedStdio() });
 
 /**
@@ -144,7 +152,7 @@ export class SdkRuntime implements AgentRuntime {
         const perAgent = Math.max(MIN_SESSION_CREDITS, input.budget / live);
         await Promise.allSettled(input.agents.map((a) => this.runAgent(a, input, perAgent, q)));
         const ok = Object.fromEntries(Object.entries(results).filter(([a]) => !failed.has(a)));
-        await this.link(ok, input.budget - Object.values(used).reduce((a, b) => a + b, 0), q);
+        await this.link(ok, input.budget - Object.values(used).reduce((a, b) => a + b, 0), q, input.model);
       } catch (e) {
         q.push({ type: "agent.failed", agent: "orchestrator", error: errMsg(e) });
       } finally {
@@ -162,8 +170,8 @@ export class SdkRuntime implements AgentRuntime {
     try {
       session = await this.client!.createSession({
         clientName: "agent-hub",
-        model: a.model ?? this.cfg.model ?? undefined,
-        ...byokOptions(this.cfg),
+        model: a.model ?? input.model ?? this.cfg.model ?? undefined,
+        ...withEffort(byokOptions(this.cfg), a.model ? a.effort : (a.effort ?? input.effort)),
         systemMessage: { mode: "append", content: a.prompt },
         mcp: { servers: a.mcpServers, onAuthRequest: mcpAuth },
         // No built-in shell/file/web tools: only the agent's allowlisted MCP tools, and no built-in sub-agents.
@@ -338,7 +346,7 @@ export class SdkRuntime implements AgentRuntime {
    * The "Liên quan" step (links.ts): one model turn with no tool at all, inside what the agents left of the run's
    * budget. Never fails the run: a problem is only a message on the Orchestrator node.
    */
-  private async link(itemsBy: Record<string, BriefItem[]>, left: number, q: EventQueue<HubEvent>) {
+  private async link(itemsBy: Record<string, BriefItem[]>, left: number, q: EventQueue<HubEvent>, model?: string) {
     const prompt = linkPrompt(itemsBy);
     if (!prompt || !this.client) return; // under two agents with items, or the run was stopped
     if (left < MIN_SESSION_CREDITS) {
@@ -348,7 +356,7 @@ export class SdkRuntime implements AgentRuntime {
     try {
       session = await this.client.createSession({
         clientName: "agent-hub",
-        model: this.cfg.model ?? undefined,
+        model: model ?? this.cfg.model ?? undefined,
         ...byokOptions(this.cfg),
         tools: { availableTools: [] },
         agents: { includedBuiltinAgents: [] },
@@ -386,11 +394,11 @@ export class SdkRuntime implements AgentRuntime {
     audit(this.cfg.root, { agent: a.name, tool: `${server}-${tool}`, args, decision, reason });
     if (decision !== "allow") return null;
     const callId = randomUUID();
-    q.push({ type: "tool.started", agent: a.name, server, tool, callId });
+    q.push({ type: "tool.started", agent: a.name, server, tool, callId, args });
     try {
       const res = await s.rpc.mcp.callTool({ serverName: server, toolName: tool, arguments: args as JsonValue });
       const error = !res ? "Không có kết quả" : res.isError ? JSON.stringify(res.content ?? res).slice(0, 300) : undefined;
-      q.push({ type: "tool.completed", callId, ok: !error, ...(error ? { error } : {}) });
+      q.push({ type: "tool.completed", callId, ok: !error, ...(error ? { error } : {}), ...(res ? { result: clipResult(res) } : {}) });
       return error ? null : res;
     } catch (e) {
       q.push({ type: "tool.completed", callId, ok: false, error: errMsg(e) });
