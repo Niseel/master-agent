@@ -807,3 +807,35 @@ Mẫu mỗi mục:
 - Thấy: `parseItems` bỏ item JSON hợp lệ thiếu `source` → hỏi lại → item rỗng → 0 mục (eval adorepo `orders!71`, code PR #12).
 - Thấy: eval Pass 0/2 (25.47 + 29.04 credit), Nhận đúng việc 0.57 / 0.68, kết quả `evals/results/2026-11-30T032545.json`.
 - Chi tiết + đề xuất: [issues/2026-11-30-work14-bugs.md](issues/2026-11-30-work14-bugs.md).
+
+## 2026-12-01 (lần 16, công việc nhánh) — review code `e3dc3ad`
+
+> **Công việc nhánh.** Review commit `e3dc3ad` trên nhánh `claude/browser-mcp-lessons-f6ec03`, chưa merge vào `main` (`ce447e1`).
+> Work chỉ đọc code và chạy test mock, chưa chạy với dịch vụ thật. Các mục "cần kiểm ở Work" sẽ ghi kết quả ở lần chạy thật.
+
+- Thấy: typecheck xanh, `test` 93/93.
+- Thấy (trung bình–cao, cần kiểm ở Work): `sdk.ts` `prefetchBoard()` (L306) và `enrich()` (L395) gọi `wit_work_item` `action: "get_batch"` mà không truyền `fields`. Ở lần 5/6, model luôn tự truyền `fields`. Nếu bộ trường mặc định của ADO MCP thiếu, `toWorkItem` sẽ nhận null cho priority, `System.IterationPath`, `System.Description`, due/target date, `System.ChangedBy`, `System.ChangedDate`; `link` rỗng nếu thiếu `_links.html.href`.
+  - Đề xuất: truyền `fields` khớp với `toWorkItem`, thêm `System.ChangedDate` và `System.ChangedBy`. Nếu thiếu `_links.html.href` thì dựng link từ org + project + id.
+- Thấy (trung bình): `task` của board-reader (`agents.ts` L343–349) vẫn yêu cầu `work list_iterations` + 2 câu WIQL, trong khi `boardPrompt` (`wit.ts` L248) nói không gọi WIQL / `wit_work_item`. Có thể gây gọi trùng và tốn credit.
+  - Đề xuất: khi đọc sẵn board thành công thì dùng task ngắn (chỉ chấm và tóm tắt danh sách đã đọc).
+- Thấy (trung bình): `boardWiql` (`wit.ts` L192), câu "giao cho tôi" không lọc iteration và không có `[System.TeamProject] = @Project`. Tham số `project` chỉ dùng để giải macro. `covered: ["ado"]` + `mergeRead` giữ mọi item nên backlog, sprint tương lai và item của project khác đều thành card, lệch với `TODO.board` (sprint hiện tại + sprint trước).
+  - Đề xuất: thêm điều kiện project vào WIQL; lọc iteration trong code (gọi thẳng `list_iterations`) hoặc trong WIQL.
+- Thấy (trung bình, đo ở Work): `comms.ts` L190, nội dung mỗi mail tối đa 1500 ký tự (trước khoảng 255 ký tự `bodyPreview`), input của comms-reader có thể tăng tới ~6 lần.
+  - Đề xuất: so credit comms-reader với lần 15; nếu tăng nhiều thì hạ giới hạn.
+- Thấy (thấp): câu WIQL "tag tên tôi" (`wit.ts` L193) không lọc state; `CLOSED` khớp cả `resolved|completed` nhưng câu "giao cho tôi" không loại hai state này. Item đã đóng vẫn vào prompt rồi mới bị bỏ, và `BOARD_READ_OK` (`sdk.ts` L314) đếm cả chúng nên số đọc được có thể lớn hơn số card.
+  - Đề xuất: lọc state trong WIQL cho khớp `CLOSED`, đếm sau khi lọc.
+- Thấy (thấp): `sdk.ts` L303 `slice(0, 200)` cắt mà không báo. WIQL không có `ORDER BY`, id "giao cho tôi" đứng trước nên id "tag tên tôi" bị cắt trước.
+  - Đề xuất: `ORDER BY [System.ChangedDate] DESC` và báo khi bị cắt.
+- Thấy (thấp): khoảng thời gian chỉ gần đúng. `ChangedDate` là lần đổi bất kỳ, không phải lúc bị tag; `@Today - 1` cho "24h" phủ tới ~48h; `@RecentMentions` chỉ lùi tối đa 30 ngày.
+- Thấy (thấp): `dequote` (`comms.ts` L116) không nhận header Outlook tiếng Việt (`Từ:` + `Đã gửi:`), không khớp dòng `On … wrote:` bị ngắt thành 2 dòng, và cắt nhầm khi nội dung có dòng `--`.
+  - Đề xuất: thêm pattern + test với fixture tự tạo.
+- Thấy (thấp, bảo mật): `LOCKED` (`security.ts` L33–35) là danh sách tên cố định của một MCP trình duyệt. MCP trình duyệt khác (vd. Playwright `browser_click`, `browser_type`, `browser_navigate`, `browser_evaluate`, `browser_fill_form`, `browser_press_key`) không bị `LOCKED` hay `WRITE_WORDS` bắt nên vẫn tick được ở gate tự thêm.
+  - Đề xuất: khoá theo tiền tố `browser_` trừ tool đọc rõ ràng (vd. `browser_snapshot`). Không nên thêm `type`/`select` vào `WRITE_WORDS` vì trùng tool đọc như `wit_get_work_item_type`.
+- Thấy (thấp, bảo mật): `gateHealth` (`auth.ts` L96–112) chỉ chặn `healthTool` khi `looksLikeWrite`, không bắt buộc tool này nằm trong danh sách tool đã tick của gate; `checkGates` tự gọi nó.
+  - Đề xuất: yêu cầu `healthTool` thuộc `gateTools(g)` (kiểm cả ở `hub-config.ts` và lúc gọi).
+- Đã kiểm, ổn: thứ tự mã trong `commsItems`, `commsPrompt`, `refCodes` khớp nhau; `wiqlIds` / `boardWorkItems` gặp kết quả lạ thì trả null và để model đọc như cũ; `direct()` vẫn qua `decide()` và ghi audit; `enrich` được bỏ qua khi board đã đọc sẵn; `importMcpJson` lọc bỏ secret; chi tiết health cắt còn 200 ký tự.
+- Cần kiểm ở lần chạy thật 16:
+  - Card board có priority, sprint, mô tả, link không.
+  - Audit có ghi board-reader gọi thêm WIQL hoặc `list_iterations` không.
+  - Số card board so với số việc đang mở trong sprint.
+  - Credit comms-reader so với lần 15.
