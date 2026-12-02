@@ -33,7 +33,7 @@ export function Copy({ text, label = "Sao chép" }: { text: string | (() => stri
         });
       }}
     >
-      {done ? "✓ Đã chép" : "⧉"}
+      {done ? "Đã chép" : "⧉"}
     </button>
   );
 }

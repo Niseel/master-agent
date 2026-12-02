@@ -399,7 +399,8 @@ function pretty(v: unknown): string {
 
 /** One tool call; opens to show its input and output, each with a copy button (feedback 2026-12-01: debug). */
 function CallRow({ c, t0, shownAbove }: { c: Call; t0?: number; shownAbove?: string }) {
-  const state = c.endedAt === undefined ? "…" : c.denied ? "⛔" : c.error ? "✗" : "✓";
+  // A text label coloured by CSS, like the other chips (feedback 2026-12-02: no ✓ / ✗ / ⛔ glyphs).
+  const [kind, state] = c.endedAt === undefined ? ["running", "Đang chạy"] : c.denied ? ["denied", "Gate chặn"] : c.error ? ["err", "Lỗi"] : ["ok", "Xong"];
   const input = c.args === undefined ? "" : pretty(c.args);
   const output = c.result === undefined ? "" : pretty(c.result);
   const all = () => [`${c.server}/${c.tool} ${state}`, `Input:\n${input || "(không có)"}`, `Output:\n${output || c.error || "(không có)"}`].join("\n\n");
@@ -407,7 +408,7 @@ function CallRow({ c, t0, shownAbove }: { c: Call; t0?: number; shownAbove?: str
     <li className={`call ${c.denied ? "denied" : c.error ? "err" : ""}`}>
       <details>
         <summary className="call-line">
-          <span className="call-state">{state}</span>
+          <span className={`call-badge ${kind}`}>{state}</span>
           <code>
             {c.server}/{c.tool}
           </code>

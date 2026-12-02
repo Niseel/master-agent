@@ -138,7 +138,12 @@ ul.calls, ul.messages, ul.auth-list { list-style: none; padding: 0; margin: 0; d
 .call.err { border-color: var(--fail); }
 .call.denied { opacity: 0.8; border-style: dashed; }
 .call-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.call-state { width: 14px; }
+/* Tool call state: text label coloured like the node states (Xong / Lỗi / Gate chặn / Đang chạy). */
+.call-badge { font-size: 11px; font-weight: 600; line-height: 16px; padding: 0 7px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; flex: none; }
+.call-badge.ok { color: var(--ok); }
+.call-badge.err { color: var(--fail); background: var(--fail-bg); }
+.call-badge.denied { color: var(--act); background: var(--act-bg); }
+.call-badge.running { color: var(--run); }
 .call-error { color: var(--fail); font-size: 12px; overflow-wrap: anywhere; }
 .hint { font-size: 12px; font-weight: 500; margin-top: 2px; }
 .problem { background: var(--act-bg); border-radius: 6px; padding: 6px 8px; margin: 8px 0; }

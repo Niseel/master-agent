@@ -55,7 +55,7 @@ Mọi lệnh chạy với `$env:AGENTHUB_RUNTIME = "copilot"` trừ khi ghi khá
    - chạy check việc lần 2 cùng ngày: header ghi "N mới so với lượt HH:MM" (giờ của lượt trước) không, N có đổi theo không;
    - người dùng đánh giá nhanh: số card sai ô Eisenhower hoặc không phải việc (chỉ số và kiểu sai).
 4. **Đã đọc (ghi vào Outlook thật: người dùng tự chọn mail):** người dùng mở chi tiết 1 card mail chưa đọc. Ghi:
-   - dòng dưới nội dung gốc: "✓ Đã đánh dấu đã đọc trong Outlook" hay "Chưa đánh dấu được…" (chép lỗi, đã xoá dữ liệu thật);
+   - dòng dưới nội dung gốc: "Đã đánh dấu đã đọc trong Outlook" hay "Chưa đánh dấu được…" (chép lỗi, đã xoá dữ liệu thật);
    - trong Outlook, mail đó đã thành đã đọc chưa;
    - nếu lỗi: bấm **Thử lại** một lần, ghi dòng mới; trong `logs/audit-<ngày>.jsonl` dòng `hub` `workiq-update_entity`:
      `decision` và tên các khoá trong `args` (không chép giá trị);

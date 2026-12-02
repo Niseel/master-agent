@@ -325,7 +325,7 @@ function CardDetail({
 
 /** Whether opening the card marked this mail / message read in its source. */
 function ReadMark({ at, error, source, onRetry }: { at?: string; error?: string; source: string; onRetry?: () => void }) {
-  if (at) return <div className="read-mark ok">✓ Đã đánh dấu đã đọc trong {source}</div>;
+  if (at) return <div className="read-mark ok">Đã đánh dấu đã đọc trong {source}</div>;
   if (error)
     return (
       <div className="read-mark error">

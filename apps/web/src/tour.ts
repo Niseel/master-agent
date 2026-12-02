@@ -35,7 +35,7 @@ export const TOUR: Step[] = [
     title: "Thêm cổng và agent",
     text: "Catalog: cổng có sẵn (Outlook + Teams, Azure DevOps, GitHub, Azure, Trình duyệt đã đăng nhập: MCP bạn tự chạy, chỉ tick tool đọc), agent có sẵn, cổng hay agent tự tạo, import từ mcp.json của VS Code. Kéo vào sơ đồ, rồi kéo dây từ agent sang cổng. Chọn dây hoặc node rồi bấm Delete để gỡ.",
   },
-  { el: "panel", tab: "detail", title: "Chi tiết", text: "Trạng thái, thời gian, credit, tool đã gọi (✓ / ✗ / ⛔ bị gate chặn), thông báo của Agent Hub và (gấp lại) lời của model cho node đang chọn. Bấm một lời gọi tool để xem input và output thật của nó; nút ⧉ ở khắp nơi để sao chép." },
+  { el: "panel", tab: "detail", title: "Chi tiết", text: "Trạng thái, thời gian, credit, tool đã gọi (nhãn Xong / Lỗi / Gate chặn), thông báo của Agent Hub và (gấp lại) lời của model cho node đang chọn. Bấm một lời gọi tool để xem input và output thật của nó; nút ⧉ ở khắp nơi để sao chép." },
   {
     el: "panel",
     tab: "config",
