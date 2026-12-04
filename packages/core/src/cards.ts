@@ -156,8 +156,70 @@ export interface CardState {
   seen: string | null;
   /** The user's todo list once edited; replaces the model's suggestion. */
   todos?: TodoStep[];
+  /** The card as it was when marked done / hidden: the Lưu trữ tab shows it after the source stops returning it. */
+  snapshot?: CardSnapshot;
 }
 export type CardStates = Record<string, CardState>;
+
+/** What the archive keeps of a card (milestone-2 §6): enough to read it again and open its source. */
+export interface CardSnapshot {
+  title: string;
+  summary: string;
+  reason: string;
+  sources: Source[];
+  refs: string[];
+  link: string | null;
+  dueDate: string | null;
+  from: string[];
+  /** Original content of each item, cut at 3000 characters. */
+  items: { source: Source; ref: string; title: string; detail: string; link: string | null }[];
+}
+
+export const snapshotOf = (c: Card): CardSnapshot => ({
+  title: c.title,
+  summary: c.summary,
+  reason: c.reason,
+  sources: [...new Set(c.items.map((i) => i.source))],
+  refs: c.items.map(refOf),
+  link: c.link,
+  dueDate: c.dueDate,
+  from: [...new Set(c.items.map((i) => i.from).filter((f): f is string => !!f))],
+  items: c.items.map((i) => ({ source: i.source, ref: i.ref, title: i.title, detail: (i.detail || i.summary).slice(0, 3000), link: i.link })),
+});
+
+/** Archived cards (done / hidden with a snapshot), most recently marked first. */
+export const archived = (states: CardStates) =>
+  Object.entries(states)
+    .filter(([, s]) => s.status !== "open" && s.snapshot)
+    .map(([key, s]) => ({ key, ...s, snapshot: s.snapshot! }))
+    .sort((a, b) => b.at.localeCompare(a.at));
+
+export type Mark = "ref" | "date" | "person" | "flag";
+/**
+ * Pieces of a text with what to tint for skimming (milestone-2 §6): work item / PR numbers, dates and times, the
+ * people on the card, deadline words. Code only, no model. Overlaps go to the earlier match.
+ */
+export function highlight(text: string, people: string[] = []): { text: string; mark?: Mark }[] {
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = people.map((p) => p.replace(/<.*>/, "").trim()).filter((p) => p.length > 2).map(esc);
+  const parts: [Mark, string][] = [
+    ["ref", String.raw`[\w.-]*[#!]\d+\b|\b(?:PR|Bug|Task|Story|WI|build)\s*#?\d{2,7}\b`],
+    ["date", String.raw`\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}[:h]\d{2}\b|\b(?:hôm nay|ngày mai|thứ [2-7]|chủ nhật|cuối tuần|today|tomorrow)\b`],
+    ["flag", String.raw`\b(?:hạn|deadline|gấp|khẩn|urgent|asap|blocked?|chặn|production|prod)\b`],
+    ...(names.length ? [["person", `@?(?:${names.join("|")})`] as [Mark, string]] : []),
+  ];
+  const re = new RegExp(parts.map(([, p]) => `(${p})`).join("|"), "giu");
+  const out: { text: string; mark?: Mark }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (!m[0]) continue;
+    if (m.index! > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ text: m[0], mark: parts[m.slice(1).findIndex(Boolean)][0] });
+    last = m.index! + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
 
 export interface CardView extends Card {
   state: "open" | "done" | "hidden" | "updated";

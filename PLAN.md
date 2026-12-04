@@ -335,6 +335,15 @@ Song song ở **[Home]**, Claude Code có thể bắt đầu ngay: dựng monore
 - [ ] [Work] Lần 17: danh sách model / effort thật, chạy với effort, input / output lời gọi tool thật. Xem handoff-copilot §5.
 - Chuyển sang AG-UI nếu muốn dùng UI component có sẵn.
 
+### Milestone 2 — Chuẩn bị việc (scope: [docs/milestone-2.md](docs/milestone-2.md))
+- [x] [Home] Đợt 0 (cải thiện M1): khối Cần làm + nhãn mục trong chi tiết card; tab Lưu trữ (bản chụp card Đã xong / Ẩn); cổng + agent Figma mặc định.
+- [x] [Home] Đợt 2.1: engine chuẩn bị việc (context bằng code, lead không tool, agent nguồn, agent đọc code trên worktree), Gói chuẩn bị + % công cụ / % thông tin, 4 playbook.
+- [x] [Home] Đợt 2.2: Hộp thư đi (nháp → duyệt → gửi, Teams / Mail, câu ghi AI, gate so khớp tham số, audit), theo dõi trả lời (chạy tay), lịch, 9 playbook.
+- [x] [Home] Đợt 2.3: 5 playbook code + vận hành.
+- [x] [Home] Đợt 2.4: trình duyệt kiểm thử + chạy app có xác nhận, Bug reproduce, Done chưa comment (ảnh bằng chứng).
+- [x] [Home] MVP M2: `pnpm demo` có sẵn Gói chuẩn bị, tour 19 bước, artifact "Agent Hub MVP" bản 3 (trạng thái + cắt góc: docs/milestone-2.md §8).
+- [ ] [Work] Lần 18: tool ghi thật (tham số), worktree / clone bằng quyền gh / az, Figma desktop MCP, một lượt chuẩn bị việc thật cho mỗi đợt. Xem handoff-copilot lần 18.
+
 ## 7. Cấu trúc thư mục đề xuất
 
 ```

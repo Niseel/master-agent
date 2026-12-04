@@ -91,7 +91,7 @@ export const BLANK_ITEM: Omit<BriefItem, "source" | "ref" | "title"> = {
 };
 
 /** The JSON object (or array) in a reply: a ```json block first, else from the first "{" to the last "}". */
-function jsonIn(text: string): unknown {
+export function jsonIn(text: string): unknown {
   const tries = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
   tries.push(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1), text.slice(text.indexOf("["), text.lastIndexOf("]") + 1));
   for (const t of tries) {

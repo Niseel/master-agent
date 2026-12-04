@@ -517,3 +517,72 @@ export function RulesForm({ config, onSave }: { config: ConfigView; onSave: (fil
     </div>
   );
 }
+
+type RepoRow = { id: string; ref: string; localPath: string; branch: string; start: string; url: string };
+const toRows = (repos: HubFile["repos"]): RepoRow[] =>
+  Object.entries(repos).map(([id, r]) => ({ id, ref: r.ref, localPath: r.localPath ?? "", branch: r.branch ?? "", start: r.start ?? "", url: r.url ?? "" }));
+
+/** Code repos a "Chuẩn bị việc" run may read (milestone 2). Saved in agenthub.local.json `repos`. */
+export function RepoForm({ config, runtime, onSave }: { config: ConfigView; runtime: string; onSave: (file: HubFile) => void }) {
+  const [rows, setRows] = useState<RepoRow[]>(toRows(config.file.repos));
+  useEffect(() => setRows(toRows(config.file.repos)), [config.file.repos]);
+  const set = (i: number, patch: Partial<RepoRow>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const save = () => {
+    const repos: HubFile["repos"] = {};
+    for (const r of rows.filter((x) => x.id.trim() && x.ref.trim())) {
+      const opt = (v: string) => (v.trim() ? v.trim() : undefined);
+      repos[r.id.trim()] = { ref: r.ref.trim(), localPath: opt(r.localPath), branch: opt(r.branch), start: opt(r.start), url: opt(r.url) };
+    }
+    onSave({ ...config.file, repos });
+  };
+  return (
+    <div className="detail form" data-tour="repos">
+      <h3>
+        <span className="tag hub">Hub</span> Repo code (Chuẩn bị việc)
+      </h3>
+      <p className="muted">
+        Repo Agent Hub được đọc khi chuẩn bị việc. Có thư mục clone thì <code>git fetch</code> rồi mở một worktree riêng (không đụng nhánh, file bạn đang sửa); không có thì clone bằng quyền gh / az đang đăng nhập.
+        {runtime === "mock" && !rows.length ? " Runtime mock: chưa có repo thì dùng repo mẫu fixtures/repos/orders." : ""}
+      </p>
+      {rows.map((r, i) => (
+        <fieldset key={i} className="repo-row">
+          <label>
+            Tên (chữ thường)
+            <input value={r.id} onChange={(e) => set(i, { id: e.target.value })} pattern="[a-z][a-z0-9_]{0,30}" maxLength={31} />
+          </label>
+          <label>
+            Repo (owner/repo hoặc org/project/repo)
+            <input value={r.ref} onChange={(e) => set(i, { ref: e.target.value })} maxLength={200} />
+          </label>
+          <label>
+            Thư mục clone (đường dẫn tuyệt đối, không bắt buộc)
+            <input value={r.localPath} onChange={(e) => set(i, { localPath: e.target.value })} maxLength={500} />
+          </label>
+          <label>
+            Nhánh đọc (mặc định: nhánh chính)
+            <input value={r.branch} onChange={(e) => set(i, { branch: e.target.value })} maxLength={100} />
+          </label>
+          <label>
+            Lệnh chạy app (Bug / Done chưa báo cáo; luôn hỏi trước khi chạy)
+            <input value={r.start} onChange={(e) => set(i, { start: e.target.value })} maxLength={300} placeholder="npm run dev" />
+          </label>
+          <label>
+            URL của app (trình duyệt test chỉ mở origin này)
+            <input value={r.url} onChange={(e) => set(i, { url: e.target.value })} maxLength={300} placeholder="http://127.0.0.1:3000" />
+          </label>
+          <button type="button" onClick={() => setRows(rows.filter((_, k) => k !== i))}>
+            Xoá repo
+          </button>
+        </fieldset>
+      ))}
+      <div className="row actions">
+        <button type="button" onClick={() => setRows([...rows, { id: "", ref: "", localPath: "", branch: "", start: "", url: "" }])}>
+          Thêm repo
+        </button>
+        <button className="primary" onClick={save}>
+          Lưu repo
+        </button>
+      </div>
+    </div>
+  );
+}

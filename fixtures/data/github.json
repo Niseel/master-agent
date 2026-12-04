@@ -4,5 +4,22 @@
   },
   "pullRequests": [],
   "issues": [],
-  "workflowRuns": []
+  "workflowRuns": [],
+  "dependabotAlerts": [
+    {
+      "number": 3,
+      "state": "open",
+      "dependency": {
+        "package": {
+          "name": "example-http-lib"
+        }
+      },
+      "security_advisory": {
+        "severity": "high",
+        "summary": "Request smuggling in example-http-lib < 2.4.1 (made up)"
+      },
+      "html_url": "https://github.com/contoso/orders/security/dependabot/3"
+    }
+  ],
+  "reviewComments": []
 }

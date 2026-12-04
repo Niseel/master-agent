@@ -174,6 +174,17 @@ pnpm eval                          # chỉ Task Thành đã verify; exit 1 nếu
 Agent chạy thật qua Copilot SDK (runtime `byok`, MCP giả đọc dữ liệu của Task), nên tốn AI Credits (mỗi agent một
 session, judge thêm vài lượt). Kết quả (chỉ điểm số) ở `evals/results/<thời gian>.json`. Telemetry của deepeval tắt.
 
+## 5g. Chuẩn bị việc (Milestone 2)
+
+Chỉ kiểm chứng được ở Work (Copilot công ty, dữ liệu thật); cách kiểm chi tiết ở [handoff-copilot.md](handoff-copilot.md) lần 18:
+
+- một lượt chuẩn bị việc thật: lead không gọi tool, agent đọc trả lời câu hỏi, credit một lượt;
+- đọc code: `git fetch` + worktree riêng khi có thư mục clone, clone bằng `gh auth token` / `az account get-access-token` khi không có;
+- tham số thật của tool ghi do hub gọi (Teams / mail qua Work IQ `create_entity`, comment work item, thread PR ADO,
+  comment / review PR GitHub, tạo / sửa work item, upload ảnh);
+- Figma: app desktop bật Dev Mode MCP Server, tên tool đọc;
+- Playwright MCP `@playwright/mcp@0.0.86`: `browser_take_screenshot` trả ảnh trong `content`.
+
 ## 6. Gửi phản hồi về Home
 
 Ghi mọi khác biệt so với mock vào `docs/work-feedback.md` (dạng cấu trúc), cập nhật

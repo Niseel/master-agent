@@ -123,7 +123,7 @@ test("server: auth in mock runtime calls nothing real; dashboard files served wi
   const { server, base } = await start("brief-ok", web);
   try {
     const auth = (await (await fetch(`${base}/api/auth`)).json()) as { source: string; status: string }[];
-    assert.deepEqual(auth.map((a) => a.source).sort(), ["ado", "azure", "github", "workiq"]);
+    assert.deepEqual(auth.map((a) => a.source).sort(), ["ado", "azure", "figma", "github", "workiq"]);
     assert.ok(auth.every((a) => a.status === "mock"));
 
     const page = await fetch(`${base}/`);

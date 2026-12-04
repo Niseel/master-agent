@@ -42,7 +42,7 @@ test("checkGates: one row per gate; a custom gate is ok only when its secrets ar
   const have = await checkGates(cfg, file, { get: () => "t" });
   assert.equal(have[0].status, "unknown");
   const mock = await checkGates({ ...cfg, runtime: "mock" }, defaultHubFile(cfg), { get: () => null });
-  assert.deepEqual(mock.map((r) => [r.source, r.status]), [["workiq", "mock"], ["ado", "mock"], ["github", "mock"], ["azure", "mock"]]);
+  assert.deepEqual(mock.map((r) => [r.source, r.status]), [["workiq", "mock"], ["ado", "mock"], ["github", "mock"], ["azure", "mock"], ["figma", "mock"]]);
 });
 
 test("checkGates: a custom gate with healthTool shows the tool's answer (C2), and only that tool may be called", async () => {

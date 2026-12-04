@@ -2,7 +2,8 @@
 import type { CardStates, TodoStep } from "@agenthub/core/cards";
 import type { HubFile } from "@agenthub/core/hub-config";
 import type { ToolInfo } from "@agenthub/core/tool-list";
-import type { Reads, ReportSummary, RunStatus, Snapshot, Timed } from "./state.ts";
+import type { Draft } from "@agenthub/core/outbox";
+import type { PrepRecord, Reads, ReportSummary, RunStatus, Snapshot, Timed } from "./state.ts";
 
 export type { AuthStatus } from "@agenthub/core/auth";
 export interface LoginEvent {
@@ -28,7 +29,7 @@ export interface RunOptions {
   effort?: string;
 }
 export const run = (prompt: string, opts: RunOptions) => post("/api/run", { prompt, ...opts });
-export const markCard = (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[] }) => post("/api/cards", { key, ...change });
+export const markCard = (key: string, change: { status?: "open" | "done" | "hidden"; todos?: TodoStep[]; forget?: true }) => post("/api/cards", { key, ...change });
 /** The user opened a card: its mail / Teams are marked read in the source (the result comes as `reads`). */
 export const readCard = (key: string) => post("/api/read", { key });
 export const exportMarkdown = async () => {
@@ -37,6 +38,12 @@ export const exportMarkdown = async () => {
   return res.text();
 };
 export const stop = () => post("/api/stop", {});
+/** Prep a card (key) with a playbook; a general playbook takes any key. Progress comes as `prep` events. */
+export const startPrep = (key: string, playbook: string, confirmStart = false) => post("/api/prep", { key, playbook, confirmStart });
+export const stopPrep = () => post("/api/prep/stop", {});
+/** Save a draft's edits; `send` also sends it through the hub's write gate. */
+export const outbox = (key: string, id: string, draft: Partial<Draft>, send: boolean, me: string): Promise<{ draft: Draft }> => post("/api/outbox", { key, id, draft, send, me });
+export const prepFile = (key: string, name: string) => `/api/prep/file?key=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}`;
 export const saveConfig = async (file: HubFile) => {
   const res = await fetch("/api/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
@@ -58,6 +65,7 @@ export function subscribe(on: {
   cards: (states: CardStates) => void;
   login: (e: LoginEvent) => void;
   reads: (r: Reads) => void;
+  prep: (r: PrepRecord) => void;
   connection: (ok: boolean) => void;
 }) {
   const es = new EventSource("/api/events");
@@ -67,6 +75,7 @@ export function subscribe(on: {
   es.addEventListener("cards", (m) => on.cards(JSON.parse(m.data)));
   es.addEventListener("login", (m) => on.login(JSON.parse(m.data)));
   es.addEventListener("reads", (m) => on.reads(JSON.parse(m.data)));
+  es.addEventListener("prep", (m) => on.prep(JSON.parse(m.data)));
   es.onopen = () => on.connection(true);
   es.onerror = () => on.connection(false);
   return () => es.close();

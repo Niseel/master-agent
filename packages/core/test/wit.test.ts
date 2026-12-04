@@ -95,7 +95,8 @@ test("brief-ok (mock): board-reader reads its work item directly, the card shows
   const events: HubEvent[] = [];
   for await (const e of new MockRuntime(cfg).run({ prompt: "", agents: readerAgents(cfg).filter((a) => a.name === "board-reader"), budget: 30 })) events.push(e);
   const call = events.find((e) => e.type === "tool.started" && e.tool === "wit_work_item") as Extract<HubEvent, { type: "tool.started" }>;
-  assert.deepEqual(call.args, { action: "get_batch", ids: [1234], fields: WORK_ITEM_FIELDS });
+  // 1250 is Done (a milestone-2 fixture): read, then left out of the board.
+  assert.deepEqual(call.args, { action: "get_batch", ids: [1234, 1250], fields: WORK_ITEM_FIELDS });
   const it = (events.find((e) => e.type === "agent.result") as Extract<HubEvent, { type: "agent.result" }>).items[0];
   assert.match(it.detail, /^User Story · Trạng thái: Active · Sprint: Orders\\Sprint 42 · Point: 5 · Còn lại: 10h/);
   assert.equal(it.priority, 2);

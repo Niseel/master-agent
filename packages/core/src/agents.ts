@@ -49,6 +49,10 @@ export interface AgentSpec {
   effort?: string;
   /** Set when config is missing; the runtime reports the agent as failed without starting it. */
   missingConfig?: string;
+  /** Only used by "Chuẩn bị việc" (milestone 2), never in check việc: its source has no inbox (Figma). */
+  prepOnly?: boolean;
+  /** Agent Hub's own read tools this agent may call (milestone 2 code reader: repo_list, repo_read, repo_search). */
+  customTools?: string[];
 }
 
 export const UNTRUSTED_RULE =
@@ -184,6 +188,9 @@ const ROLE = {
     // Work run 13: a guessed `github-list` call to look for a file. Brief work needs no repo file.
     "KHÔNG có tool `list`: việc này không cần đọc file trong repo; nếu thật cần, `get_file_contents` với path thư mục trả danh sách file, không đoán đường dẫn.",
   cloud: "Bạn là agent đọc log Azure Monitor (Log Analytics và activity log).",
+  design:
+    "Bạn là agent đọc thiết kế Figma. Với mỗi link figma.com được hỏi, lấy fileKey và node-id từ link, gọi `get_design_context` " +
+    "(hoặc `get_metadata` khi frame lớn) rồi `get_variable_defs` cho màu / spacing; nêu frame, thành phần, trạng thái, biến dùng.",
 };
 
 /**
@@ -228,7 +235,7 @@ export const npx = (args: string[]) =>
   process.platform === "win32" ? { command: "cmd", args: ["/c", "npx", ...args] } : { command: "npx", args };
 
 /** Mock MCP server (stdio) from packages/mock-mcp, run through tsx. */
-export function mockServer(cfg: HubConfig, name: "workiq" | "ado" | "azure" | "github"): MCPServerConfig {
+export function mockServer(cfg: HubConfig, name: "workiq" | "ado" | "azure" | "github" | "figma" | "browser"): MCPServerConfig {
   return {
     type: "stdio",
     command: process.execPath,
@@ -239,7 +246,10 @@ export function mockServer(cfg: HubConfig, name: "workiq" | "ado" | "azure" | "g
   };
 }
 
-export type GatePreset = "workiq" | "ado" | "github" | "azure";
+export type GatePreset = "workiq" | "ado" | "github" | "azure" | "figma";
+
+/** Local server of the Figma desktop app (Preferences → Enable Dev Mode MCP Server); the app's sign-in is used. */
+export const FIGMA_DESKTOP_URL = "http://127.0.0.1:3845/mcp";
 
 /** Server config of a built-in gate. Real servers for runtime copilot, packages/mock-mcp otherwise (GitHub stays real in byok). */
 export function gateServer(preset: GatePreset, cfg: HubConfig): MCPServerConfig {
@@ -275,6 +285,10 @@ export function gateServer(preset: GatePreset, cfg: HubConfig): MCPServerConfig 
             timeout: 90_000,
           }
         : mockServer(cfg, "azure");
+    case "figma":
+      // ponytail: the desktop server only (no auth). The remote server (mcp.figma.com) signs in with OAuth, which
+      // mcpAuth does not hand out; add it when Work needs it.
+      return real ? { type: "http", url: cfg.figma?.url || FIGMA_DESKTOP_URL, tools: ["*"], timeout: 60_000 } : mockServer(cfg, "figma");
   }
 }
 
@@ -297,13 +311,19 @@ export const GATE_TOOLS: Record<GatePreset, string[]> = {
   ado: [
     "wit_work_item", "wit_query", "search_workitem", "wit_backlog", "work", "core_list_projects", "core_list_project_teams",
     "repo_repository", "repo_pull_request", "repo_pull_request_thread", "pipelines_definition", "pipelines_build", "pipelines_build_log",
+    // Milestone 2 prep reads (code only, no agent has them): test results of a build.
+    "testplan_show_test_results_from_build_id",
   ],
   github: [
     "get_me", "search_pull_requests", "list_pull_requests", "pull_request_read", "search_issues", "list_issues",
     "issue_read", "actions_list", "actions_get", "get_job_logs", "list_commits", "get_commit", "get_file_contents",
     "search_repositories", "list_branches",
+    // Milestone 2 prep reads (code only): open Dependabot alerts.
+    "list_dependabot_alerts",
   ],
   azure: ["monitor", "subscription_list", "group_list", "group_resource_list"],
+  // Figma Dev Mode MCP read tools (names from Figma's docs; [Work] check with "Lấy danh sách tool").
+  figma: ["get_design_context", "get_metadata", "get_variable_defs", "get_screenshot"],
 };
 
 /** The 5 default reader agents (presets). Each agent's `name` is its preset id; buildAgents (hub-config.ts) uses them. */
@@ -422,6 +442,20 @@ export function readerAgents(cfg: HubConfig): AgentSpec[] {
       mcpServers: { azure: gateServer("azure", cfg) },
       readTools: AZURE_READ,
       missingConfig: gateProblem("azure", cfg),
+    },
+    {
+      // Thành, 2026-12-04: Figma in the default set. Design files have no inbox, so check việc never runs it; a prep
+      // run asks it about the figma.com links found in the card's context (milestone-2 §5).
+      name: "design-reader",
+      displayName: "Figma (thiết kế)",
+      description: "Thiết kế trên Figma: frame, biến màu / spacing, ảnh; chỉ dùng khi chuẩn bị việc",
+      todoRule: "không dùng trong check việc.",
+      role: ROLE.design,
+      prompt: readerPrompt(ROLE.design, "không dùng trong check việc."),
+      task: "Đọc thiết kế Figma theo link được hỏi.",
+      mcpServers: { figma: gateServer("figma", cfg) },
+      readTools: only("figma", GATE_TOOLS.figma),
+      prepOnly: true,
     },
   ];
 }

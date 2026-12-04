@@ -25,7 +25,7 @@ async function replay(scenario: string) {
 test("dashboard state: brief-ok ends with every agent done or warned, credits summed, write denied", async () => {
   const { agents, events } = await replay("brief-ok");
   const v = derive(agents, events);
-  assert.deepEqual(Object.values(v.servers).map((s) => s.active), [0, 0, 0, 0], "no edge left animated");
+  assert.deepEqual(Object.values(v.servers).map((s) => s.active), [0, 0, 0, 0, 0], "no edge left animated");
   assert.equal(v.agents["comms-reader"].status, "done", "a denied call is not an error of the source");
   assert.equal(v.agents["cloud-reader"].status, "warning", "one workspace 403 is a warning");
   assert.equal(v.servers.azure.status, "warning");

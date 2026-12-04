@@ -42,5 +42,18 @@
       "text": "PR #87 em đã sửa theo comment, anh review lại giúp.",
       "webLink": "https://teams.microsoft.com/l/message/t2"
     }
+  ],
+  "calendar": [
+    {
+      "subject": "Grooming sprint 43 (Team Orders)",
+      "start": "+3h",
+      "end": "+4h",
+      "organizer": "Phạm D <d@contoso.example>",
+      "attendees": [
+        "Trần Thị B <b@contoso.example>",
+        "Lê C <c@contoso.example>"
+      ],
+      "body": "Ước lượng lại #1234 (hoàn tiền một phần) và #1240."
+    }
   ]
 }

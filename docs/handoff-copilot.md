@@ -1,4 +1,4 @@
-# Bàn giao Home → Work (2026-11-30, cho lần chạy Work 15: kiểm lại sau khi sửa lỗi lần 14)
+# Bàn giao Home → Work (2026-11-30, cho lần chạy Work 15–17; lần 18 Milestone 2 ở §6, 2026-12-04)
 
 > Cho Copilot agent mode ở Work. Đọc kèm: [AGENTS.md](../AGENTS.md), [milestone-1.md](milestone-1.md),
 > [issues/2026-11-30-work14-bugs.md](issues/2026-11-30-work14-bugs.md) (lỗi lần 14 và cách Home đã sửa).
@@ -144,3 +144,44 @@ Cần kiểm với Copilot công ty (0 credit trừ bước 3):
    ghi có / không và cỡ (dài / bị cắt).
 5. Ghi vào `docs/work-feedback.md` mục "lần 17", dòng `[Work] Lần 17` trong `PLAN.md`.
 
+
+## 6. Lần 18: Milestone 2 "Chuẩn bị việc" (chạy sau lần 15–17)
+
+Home đã làm (mock, 109 test xanh), scope và trạng thái: [milestone-2.md](milestone-2.md) §8. Quyền ghi mới, chỉ code của hub
+dùng, sau khi người dùng bấm Gửi và xác nhận: Work IQ `create_entity` (tin Teams vào chat đã có, trả lời / gửi mail),
+ADO `wit_work_item_comment_write` (add), `wit_work_item_write` (create / update, chỉ Task / Bug, chỉ các trường cho phép),
+`repo_pull_request_thread_write` (create), `wit_work_item_attachment_upload`, GitHub `add_issue_comment`,
+`pull_request_review_write` (chỉ event COMMENT). Agent đọc vẫn không có tool ghi nào.
+
+**Mọi bước Gửi dưới đây do người dùng tự chọn đích an toàn** (chat với chính mình hoặc chat thử, mail gửi cho chính
+mình, work item / PR thử). Không gửi tới người khác trong lần kiểm này.
+
+Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
+
+1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (109 test). Đỏ thì dừng, chép tên test + dòng lỗi.
+2. `corepack pnpm demo` (mock, 0 credit): mở card #1234, khối CHUẨN BỊ VIỆC có Gói chuẩn bị. Chạy tour "Hướng dẫn" tới hết. Ghi: tour
+   có bước nào không trỏ đúng chỗ không (số bước, tên bước).
+3. `corepack pnpm dashboard`, chạy check việc như lần 15. Node Orchestrator → Cấu hình → Repo code: thêm 1 repo người dùng có
+   quyền đọc (không cần lệnh chạy app). **Không commit `agenthub.local.json`.**
+4. Mở 1 card work item giao cho bạn → Chuẩn bị việc → "Đánh giá sẵn sàng". Ghi (không chép nội dung thật):
+   - trạng thái cuối (Xong / Lỗi + dòng lỗi đã xoá dữ liệu thật), credit của lượt;
+   - mục Nhật ký: các dòng (chỉ dạng câu, xoá tên / id thật); dòng "Code: …" ghi clone hay fetch + worktree;
+   - mục lời gọi tool của hub: số Xong / Lỗi, tên tool Lỗi và dòng lỗi;
+   - hai số Công cụ / Thông tin; số bước, số câu hỏi, số nháp; người dùng chấm: checklist hợp lý không, câu hỏi đúng người không (có / không);
+   - trong `logs/audit-<ngày>.jsonl`: dòng `prep-lead` (không được có, lead không gọi tool); dòng của agent đọc có `chuẩn bị việc:` trong `reason`:
+     tên tool, `decision` (không chép `args`);
+   - thư mục `~/.agenthub/worktrees/` có worktree trong lúc chạy và **không còn** sau khi xong; nhánh / file trong thư mục clone của người dùng không đổi (`git status`).
+5. Gửi thử từng loại nháp **tới đích an toàn** (sửa người nhận / số work item / PR trước khi Gửi; ô Người duyệt điền tên):
+   Tin Teams, Mail (trả lời và mail mới), Comment work item, Comment PR (ADO và GitHub nếu có), Tạo work item (Task), Sửa trường (Tags).
+   Mỗi loại ghi: Đã gửi / Gửi lỗi (chép dòng lỗi, đã xoá dữ liệu thật); trong audit dòng `hub` của tool ghi: tên tool, `decision`,
+   **tên các khoá** trong `args`; ở nguồn thật: nội dung có dòng "Nội dung do AI (Agent Hub) soạn, … đã duyệt trước khi gửi." không.
+   Tool ghi lỗi vì sai tham số thì chạy `corepack pnpm list-tools` và chép inputSchema của tool đó vào `docs/mcp-tools.md`.
+6. "Chuẩn bị chung" → "Nháp standup", "Họp sắp tới", "Cuối sprint": mỗi mục ghi Xong / Lỗi, credit, khối context nào "(lỗi / không có)"
+   (tên khối, dòng lỗi đã xoá dữ liệu thật). Họp sắp tới: Work IQ có trả lịch qua `/me/calendarView` không.
+7. Figma (tuỳ chọn): app Figma desktop, bật Dev Mode MCP Server. Tab Đăng nhập, cổng Figma → Lấy danh sách tool: chép tên tool vào
+   `docs/mcp-tools.md`. Một card có link `figma.com` → "Đọc code + plan.md": khối context "Figma …" có nội dung không (có / không).
+8. Trình duyệt test (tuỳ chọn, repo có app chạy được ở máy): thêm lệnh chạy app + URL vào repo ở bước 3. "Chuẩn bị chung" → "Done chưa
+   comment báo cáo" → bấm, đọc câu xác nhận, đồng ý. Ghi: app có chạy và tắt sau khi xong không; có ảnh trong Gói chuẩn bị không
+   (không chép ảnh vào repo); lỗi của `@playwright/mcp@0.0.86` nếu có. Gửi nháp comment kèm ảnh tới work item thử: ảnh có hiện trong comment không.
+9. Ghi vào `docs/work-feedback.md` mục "lần 18", dòng `[Work] Lần 18` trong `PLAN.md`; lỗi mới vào `docs/issues/`. Commit, push
+   (chỉ `docs/`, `PLAN.md`).

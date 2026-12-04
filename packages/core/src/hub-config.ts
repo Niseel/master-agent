@@ -9,10 +9,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { MCPServerConfig } from "@microsoft/copilot-sdk";
 import { z } from "zod";
-import { DEFAULT_RULES, gateProblem, gateServer, GATE_TOOLS, readerAgents, readerPrompt, type AgentSpec, type GatePreset, type Rules } from "./agents.ts";
+import { DEFAULT_RULES, FIGMA_DESKTOP_URL, gateProblem, gateServer, GATE_TOOLS, readerAgents, readerPrompt, type AgentSpec, type GatePreset, type Rules } from "./agents.ts";
 import { RULE_KEYS, senderRules } from "./cards.ts";
 import { normalizeRepo, type HubConfig } from "./config.ts";
 export { RULE_KEYS };
+import { Repo } from "./repos.ts";
 import { looksLikeWrite } from "./security.ts";
 
 const KEY = /^[a-z][a-z0-9_]{0,30}$/;
@@ -20,7 +21,7 @@ const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
 export const Gate = z.object({
   /** Built-in kind; absent = a server the user added (custom, or imported from mcp.json). */
-  preset: z.enum(["workiq", "ado", "github", "azure"]).optional(),
+  preset: z.enum(["workiq", "ado", "github", "azure", "figma"]).optional(),
   label: z.string().max(80).optional(),
   description: z.string().max(300).optional(),
   // VS Code mcp.json fields, for custom gates.
@@ -76,6 +77,8 @@ export const HubFile = z.object({
   catalog: z.record(z.string().regex(KEY), Gate).default({}),
   /** Node positions the user dragged on the graph, by node id (`agent:<name>`, `server:<key>`, `orchestrator`). */
   layout: z.record(z.string().max(200), z.object({ x: z.number().finite(), y: z.number().finite() })).default({}),
+  /** Code repos a prep run may read (milestone-2 §5), by id. */
+  repos: z.record(z.string().regex(KEY), Repo).default({}),
 });
 export type HubFile = z.infer<typeof HubFile>;
 
@@ -84,7 +87,7 @@ export const hubFilePath = (root: string) => process.env.AGENTHUB_HUB_FILE || pa
 /** The built-in setup: 4 gates, 5 agents, values from .env (HubConfig). */
 export function defaultHubFile(cfg: HubConfig): HubFile {
   return {
-    servers: { workiq: { preset: "workiq" }, ado: { preset: "ado" }, github: { preset: "github" }, azure: { preset: "azure" } },
+    servers: { workiq: { preset: "workiq" }, ado: { preset: "ado" }, github: { preset: "github" }, azure: { preset: "azure" }, figma: { preset: "figma" } },
     agents: Object.fromEntries(
       readerAgents(cfg).map((a) => [a.name, { preset: a.name, servers: Object.keys(a.mcpServers) }]),
     ),
@@ -92,6 +95,7 @@ export function defaultHubFile(cfg: HubConfig): HubFile {
     values: {},
     catalog: {},
     layout: {},
+    repos: {},
   };
 }
 
@@ -125,6 +129,7 @@ export function effectiveConfig(cfg: HubConfig, file: HubFile): HubConfig {
     ado: { org: v["ado.org"] || cfg.ado.org, project: v["ado.project"] || cfg.ado.project },
     github: { repos: list(v["github.repos"])?.map(normalizeRepo) ?? cfg.github.repos },
     azure: { subscriptions: list(v["azure.subscriptions"]) ?? cfg.azure.subscriptions, workspaces: list(v["azure.workspaces"]) ?? cfg.azure.workspaces },
+    figma: { url: v["figma.url"] || cfg.figma?.url || "" },
   };
 }
 
@@ -139,6 +144,7 @@ export function envValues(cfg: HubConfig): Record<string, string> {
     "github.repos": cfg.github.repos.join(", "),
     "azure.subscriptions": cfg.azure.subscriptions.join(", "),
     "azure.workspaces": cfg.azure.workspaces.join(", "),
+    "figma.url": cfg.figma?.url ?? "",
   };
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x));
 }
@@ -214,6 +220,7 @@ export function buildAgents(cfg: HubConfig, file: HubFile): AgentSpec[] {
         prefetchMail: base?.prefetchMail ? e.servers.find((k) => file.servers[k]?.preset === "workiq") : undefined,
         prefetchBoard: base?.prefetchBoard ? e.servers.find((k) => file.servers[k]?.preset === "ado") : undefined,
         missingConfig: [...new Set([...problems, ...(base?.missingConfig ? [base.missingConfig] : [])])].join("; ") || undefined,
+        prepOnly: base?.prepOnly,
       } satisfies AgentSpec;
     });
 }
@@ -237,8 +244,8 @@ export interface GateKind {
   label: string;
   description: string;
   fields: Field[];
-  /** How the user signs in (step 4). */
-  signIn: "microsoft" | "github" | "workiq";
+  /** How the user signs in (step 4). "app": a desktop app that is signed in already (Figma). */
+  signIn: "microsoft" | "github" | "workiq" | "app";
   /** Read tools ticked by default. */
   tools: string[];
 }
@@ -320,6 +327,24 @@ const KINDS: Omit<GateKind, "tools">[] = [
         where: "Azure Portal → Log Analytics workspaces → cột Name.",
         why: "Agent chỉ đọc lỗi trong các workspace này.",
         link: "https://portal.azure.com/#browse/Microsoft.OperationalInsights%2Fworkspaces",
+      },
+    ],
+  },
+  {
+    preset: "figma",
+    label: "Figma",
+    description: "Thiết kế trên Figma (Dev Mode MCP của app Figma desktop, chỉ đọc). Dùng khi chuẩn bị việc có link figma.com.",
+    signIn: "app",
+    fields: [
+      {
+        key: "figma.url",
+        label: "URL MCP server",
+        what: "Địa chỉ Dev Mode MCP server của Figma.",
+        fill: `Để trống = server của app Figma desktop (${FIGMA_DESKTOP_URL}).`,
+        where: "App Figma desktop → menu Figma → Preferences → Enable Dev Mode MCP Server (cần đăng nhập app).",
+        why: "Agent đọc frame, biến màu / spacing và ảnh của thiết kế được nhắc trong việc.",
+        placeholder: FIGMA_DESKTOP_URL,
+        link: "https://help.figma.com/hc/en-us/articles/32132100833559",
       },
     ],
   },

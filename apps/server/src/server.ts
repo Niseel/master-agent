@@ -8,7 +8,7 @@
  *   GET  /*                       the built dashboard (apps/web/dist, `pnpm dashboard`)
  *   GET  /api/export.md           the to-do list as Markdown
  *   POST /api/run      {prompt, window?, agents?, budget?}  start a brief run (409 while one is running)
- *   POST /api/cards    {key, status?, todos?}  the user's marks on a card (done / hidden / open, edited todo list)
+ *   POST /api/cards    {key, status?, todos?, forget?}  the user's marks on a card (done / hidden / open, edited todo list); forget = drop it from the archive
  *   POST /api/read     {key}      the user opened a card: mark its mail / Teams read in the source (background; SSE `reads`)
  *   PUT  /api/config   {file}     gates and agents (agenthub.local.json, milestone-1 §4); 409 while running
  *   POST /api/import   {text}     servers from a VS Code mcp.json into the catalog
@@ -19,7 +19,7 @@
  *   POST /api/stop
  * SSE + POST instead of WebSocket: the stream only flows server -> browser, and node:http does both without a dependency.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -33,14 +33,22 @@ import { listGateTools } from "@agenthub/core/tool-list";
 import { markRead } from "@agenthub/core/gate-client";
 import { listModels, type ModelInfo } from "@agenthub/core/models";
 import { refOf } from "@agenthub/core/brief";
-import { cardsMarkdown, senderRules, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
+import { cardsMarkdown, senderRules, snapshotOf, viewCards, type CardStates, type TodoStep } from "@agenthub/core/cards";
 import type { HubConfig } from "@agenthub/core/config";
 import type { HubEvent } from "@agenthub/core/events";
 import { renderReport, saveReport, type BriefReport } from "@agenthub/core/report";
 import { createRuntime, type AgentRuntime } from "@agenthub/core/runtime/index";
+import { openGate } from "@agenthub/core/gate-client";
+import { gateTools } from "@agenthub/core/hub-config";
+import { checkDraft, Draft, sendDraft } from "@agenthub/core/outbox";
+import { PLAYBOOKS, playbook as playbookOf } from "@agenthub/core/playbooks";
+import { prepDir, runPrep, savePrep, type PrepRecord, type RunPrepInput } from "@agenthub/core/prep";
+import { checkout, repoFor, repoTools, type Repo } from "@agenthub/core/repos";
+import { browserAllow, browserServer, capture, startApp } from "@agenthub/core/browser";
+import { MockPrepModel } from "@agenthub/core/runtime/prep-mock";
 
 export type RunStatus = "idle" | "running" | "done" | "stopped";
-type Send = (event: "state" | "hub" | "run" | "cards" | "login" | "reads", data: unknown) => void;
+type Send = (event: "state" | "hub" | "run" | "cards" | "login" | "reads" | "prep", data: unknown) => void;
 
 export interface RunOptions {
   window?: Window;
@@ -80,6 +88,10 @@ export class Hub {
   private readsPath: string;
   private reading: Promise<void> = Promise.resolve();
   private pendingReads = new Set<string>();
+  /** Prep runs (milestone 2) by card key or `general:<playbook>`, kept in <reports>/prep/<key>/prep.json. */
+  preps: Record<string, PrepRecord> = {};
+  private prepStopping = false;
+  private prepRun: Promise<PrepRecord> | null = null;
 
   constructor(
     readonly cfg: HubConfig,
@@ -96,6 +108,7 @@ export class Hub {
     this.cardStates = loadJson<CardStates>(this.statesPath);
     this.readsPath = path.join(path.dirname(this.statesPath), "read-marks.json");
     this.readMarks = loadJson<Record<string, string>>(this.readsPath);
+    this.preps = loadPreps(cfg);
   }
 
   private configView() {
@@ -162,6 +175,7 @@ export class Hub {
     const g = typeof key === "string" ? this.file.servers[key] : undefined;
     if (!g) throw new HttpError(404, "Không có cổng này");
     const kind = GATE_KINDS.find((k) => k.preset === g.preset)?.signIn;
+    if (kind === "app") throw new HttpError(400, "Cổng này dùng app desktop đã đăng nhập (Figma: bật Dev Mode MCP Server trong app)");
     if (!kind) throw new HttpError(400, "Cổng này đăng nhập bằng bí mật: nhập ở form của cổng (tab Cấu hình)");
     return { kind, configDir: g.account || (g.preset === "ado" ? process.env.ADO_AZURE_CONFIG_DIR : undefined) };
   }
@@ -241,11 +255,15 @@ export class Hub {
         todoRule: a.todoRule,
         servers: Object.keys(a.mcpServers),
         missingConfig: a.missingConfig ?? null,
+        prepOnly: !!a.prepOnly,
       })),
       minSessionCredits: MIN_SESSION_CREDITS,
       windows: WINDOW_LABEL,
       cardStates: this.cardStates,
       reads: this.reads(),
+      preps: this.preps,
+      playbooks: PLAYBOOKS.map(({ id, name, batch, card, when, writes, browser }) => ({ id, name, batch, card, when, writes, browser: !!browser })),
+      me: this.file.values["me.name"] ?? "",
       config: this.configView(),
       status: this.status,
       prompt: this.prompt,
@@ -272,7 +290,8 @@ export class Hub {
     const adoProfile = Object.values(this.file.servers).find((g) => g.preset === "ado" && g.account)?.account;
     if (adoProfile) process.env.ADO_AZURE_CONFIG_DIR = adoProfile;
     // Secrets and values fill `${input:…}` now, so they live only in memory for this run.
-    const agents = (opts.agents ? this.agents.filter((a) => opts.agents!.includes(a.name)) : this.agents).map((a) => {
+    // Prep-only agents (Figma) never run in check việc.
+    const agents = (opts.agents ? this.agents.filter((a) => opts.agents!.includes(a.name)) : this.agents).filter((a) => !a.prepOnly).map((a) => {
       const { value, missing } = resolveInputs(a.mcpServers, this.file, this.secrets);
       const need = missing.length ? `Thiếu giá trị ${missing.join(", ")}: nhập ở tab Đăng nhập` : undefined;
       return { ...a, mcpServers: value, missingConfig: [a.missingConfig, need].filter(Boolean).join("; ") || undefined };
@@ -328,8 +347,15 @@ export class Hub {
   }
 
   /** Mark a card (done / hidden / open) or save its edited todo list. `seen` = the card's updatedAt now, for "Cập nhật mới". */
-  markCard(key: unknown, status: unknown, todos: unknown) {
+  markCard(key: unknown, status: unknown, todos: unknown, forget?: unknown) {
     if (typeof key !== "string" || !key || key.length > 300) throw new HttpError(400, "key không hợp lệ");
+    // "Xoá bản ghi" in the archive: the card's marks and snapshot go; a card still in the brief shows as open again.
+    if (forget === true) {
+      const { [key]: _gone, ...rest } = this.cardStates;
+      this.cardStates = rest;
+      saveJson(this.statesPath, this.cardStates);
+      return this.emit("cards", this.cardStates);
+    }
     if (status !== undefined && status !== "open" && status !== "done" && status !== "hidden") throw new HttpError(400, "status phải là open, done hoặc hidden");
     const steps = todos === undefined ? undefined : parseSteps(todos);
     const card = this.report?.report.cards.find((c) => c.key === key);
@@ -341,6 +367,8 @@ export class Hub {
         at: status !== undefined ? new Date().toISOString() : (prev?.at ?? new Date().toISOString()),
         seen: status !== undefined ? (card?.updatedAt ?? null) : (prev?.seen ?? null),
         ...(steps ? { todos: steps } : prev?.todos ? { todos: prev.todos } : {}),
+        // The archive keeps the card as it was when put away (a later run may no longer return it).
+        ...(card && (status === "done" || status === "hidden") ? { snapshot: snapshotOf(card) } : prev?.snapshot ? { snapshot: prev.snapshot } : {}),
       },
     };
     saveJson(this.statesPath, this.cardStates);
@@ -390,10 +418,187 @@ export class Hub {
     return { queued: items.length, done: this.reading };
   }
 
+  // ------------------------------------------------------------ milestone 2: prep runs and the outbox
+
+  /** Repos to read: the configured ones; with none in mock, the synthetic one in fixtures/repos. */
+  private repos(): Record<string, Repo> {
+    if (Object.keys(this.file.repos).length || this.cfg.runtime !== "mock") return this.file.repos;
+    return { orders: { ref: "contoso/orders", localPath: path.join(this.cfg.root, "fixtures/repos/orders"), start: "node server.mjs", url: "http://127.0.0.1:4310" } };
+  }
+
+  /** The first gate of each built-in kind, secrets filled, with its ticked read tools. */
+  private prepGates(): RunPrepInput["gates"] {
+    const eff = effectiveConfig(this.cfg, this.file);
+    const out: RunPrepInput["gates"] = {};
+    for (const [key, g] of Object.entries(this.file.servers)) {
+      if (!g.preset || out[g.preset]) continue;
+      const { server, problem } = gateConfig(eff, key, g);
+      if (!server || problem) continue;
+      const { value, missing } = resolveInputs(server, this.file, this.secrets);
+      if (!missing.length) out[g.preset] = { key, server: value, tools: gateTools(g) };
+    }
+    return out;
+  }
+
+  /**
+   * Start a prep run on a card (or a "Chuẩn bị chung" playbook with no card). One at a time. `done` ends with it
+   * (tests await it; HTTP does not).
+   */
+  startPrep(key: unknown, playbookId: unknown, confirmStart = false) {
+    if (this.prepRun) throw new HttpError(409, "Đang chuẩn bị một việc khác: chờ xong hoặc dừng");
+    const pb = typeof playbookId === "string" ? playbookOf(playbookId) : undefined;
+    if (!pb) throw new HttpError(400, "Không có playbook này");
+    if (typeof key !== "string" || !key || key.length > 300) throw new HttpError(400, "key không hợp lệ");
+    const card = pb.card ? this.report?.report.cards.find((c) => c.key === key) : null;
+    if (pb.card && !card) throw new HttpError(404, "Không có card này trong báo cáo hiện tại: chạy check việc trước");
+    const runKey = pb.card ? key : `general:${pb.id}`;
+    const agents = this.agents.map((a) => {
+      const { value, missing } = resolveInputs(a.mcpServers, this.file, this.secrets);
+      return { ...a, mcpServers: value, missingConfig: [a.missingConfig, missing.length ? `Thiếu giá trị ${missing.join(", ")}` : ""].filter(Boolean).join("; ") || undefined };
+    });
+    const sent = (this.preps[runKey]?.pack?.drafts ?? []).filter((d) => d.status === "sent");
+    const repos = this.repos();
+    const found = card ? repoFor(card, repos) : Object.keys(repos).length === 1 ? { id: Object.keys(repos)[0], repo: Object.values(repos)[0], pr: null } : null;
+    // Batch 2.4: the app starts only with the configured command, after the user said yes for this run.
+    const app = pb.browser && found?.repo.start && found.repo.url ? { start: found.repo.start, url: found.repo.url } : null;
+    if (app && !confirmStart) throw new HttpError(409, `Cần xác nhận: Agent Hub sẽ chạy lệnh \`${app.start}\` trong thư mục code của ${found!.repo.ref}, rồi mở ${app.url} bằng trình duyệt test (chỉ xem, chụp ảnh). Dừng app khi xong.`);
+    this.prepStopping = false;
+    const emit = (r: PrepRecord) => {
+      this.preps = { ...this.preps, [runKey]: r };
+      this.emit("prep", r);
+    };
+    this.prepRun = (async () => {
+      let repo: RunPrepInput["repo"] = null;
+      let cleanup = async () => {};
+      const wantsRepo = pb.ask.includes("repo") || pb.gather.includes("repo");
+      const early: string[] = [];
+      if (wantsRepo && found) {
+        try {
+          const c = await checkout(found.id, found.repo, { pr: found.pr, plain: this.cfg.runtime === "mock" });
+          repo = { id: found.id, dir: c.dir, note: c.note, tools: repoTools(c.dir) };
+          cleanup = c.cleanup;
+        } catch (e) {
+          early.push(`Không lấy được code ${found.repo.ref}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      } else if (wantsRepo) early.push("Chưa có repo nào khớp việc này (thêm ở tab Cấu hình, mục Repo)");
+      const model =
+        this.cfg.runtime === "mock"
+          ? new MockPrepModel(repo)
+          : new (await import("@agenthub/core/runtime/prep-sdk")).SdkPrepModel(this.cfg, { repo });
+      try {
+        const r = await runPrep({
+          key: runKey,
+          card: card ?? null,
+          playbook: pb,
+          cfg: this.cfg,
+          agents,
+          gates: this.prepGates(),
+          open: openGate,
+          model,
+          repo,
+          sent,
+          browse:
+            app && repo
+              ? async () => {
+                  const dir = prepDir(this.cfg, runKey);
+                  mkdirSync(dir, { recursive: true });
+                  const running = await startApp(repo!.dir, app.start, app.url);
+                  try {
+                    const gate = await openGate(this.cfg, "browser", browserServer(this.cfg, dir), { mockPreset: "browser", allow: browserAllow(app.url) });
+                    try {
+                      const c = await capture(gate, app.url, dir, `evidence-${Date.now()}`);
+                      const text = [`Trang: ${app.url}`, c.snapshot, c.console && `Console:\n${c.console}`, `Log app:\n${running.log().slice(-1000)}`].filter(Boolean).join("\n\n");
+                      return { ctx: [{ gather: "browser" as const, title: `Trình duyệt test: ${app.url}`, text, ok: true }], images: c.image ? [c.image] : [] };
+                    } finally {
+                      await gate.close().catch(() => {});
+                    }
+                  } finally {
+                    running.stop();
+                  }
+                }
+              : null,
+          onUpdate: (rec) => {
+            if (early.length && rec.log[0] !== early[0]) rec.log.unshift(...early);
+            emit(rec);
+          },
+          stopped: () => this.prepStopping,
+        });
+        savePrep(this.cfg, r);
+        emit(r);
+        return r;
+      } finally {
+        await cleanup();
+        this.prepRun = null;
+      }
+    })();
+    return { key: runKey, done: this.prepRun };
+  }
+
+  stopPrep() {
+    this.prepStopping = true;
+  }
+
+  /**
+   * The signed-in user edits and / or sends one draft. Sending: the draft is checked (target from the run's context,
+   * unless the user typed it), then Agent Hub's code makes exactly its write calls (outbox.ts), audited as "hub".
+   */
+  async outbox(key: unknown, id: unknown, patch: unknown, send: boolean, me: unknown) {
+    const r = typeof key === "string" ? this.preps[key] : undefined;
+    const i = r?.pack?.drafts.findIndex((d) => d.id === id) ?? -1;
+    if (!r?.pack || i < 0) throw new HttpError(404, "Không có nháp này");
+    const prev = r.pack.drafts[i];
+    if (prev.status === "sent" || prev.status === "sending") throw new HttpError(409, "Nháp đã gửi");
+    const p = (patch && typeof patch === "object" ? patch : {}) as Record<string, unknown>;
+    const pick = Object.fromEntries(["kind", "to", "chatId", "replyTo", "subject", "body", "target", "wiType", "fields", "images"].filter((k) => k in p).map((k) => [k, p[k]]));
+    const moved = ["kind", "to", "chatId", "replyTo", "target"].some((k) => k in pick && pick[k] !== prev[k as keyof Draft]);
+    const parsed = Draft.safeParse({ ...prev, ...pick, edited: prev.edited || moved, status: "draft", error: null });
+    if (!parsed.success) throw new HttpError(400, `Nháp không hợp lệ: ${parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ")}`);
+    let d = parsed.data;
+    if (d.images.some((f) => !r.evidence.includes(f))) throw new HttpError(400, "Ảnh không thuộc lượt chuẩn bị này");
+    if (typeof me === "string" && me.trim() && me.trim().slice(0, 80) !== this.file.values["me.name"]) {
+      this.file = { ...this.file, values: { ...this.file.values, "me.name": me.trim().slice(0, 80) } };
+      saveHubFile(this.cfg, this.file);
+    }
+    const save = () => {
+      r.pack!.drafts[i] = d;
+      savePrep(this.cfg, r);
+      this.preps = { ...this.preps, [r.key]: r };
+      this.emit("prep", r);
+    };
+    if (send) {
+      const problem = checkDraft(d, { ...r.known, chats: [...r.known.chats, ...Object.values(r.chats)] });
+      if (problem) throw new HttpError(400, problem);
+      d = { ...d, status: "sending" };
+      save();
+      const ctx = { project: effectiveConfig(this.cfg, this.file).ado.project, me: this.file.values["me.name"] ?? "", dir: prepDir(this.cfg, r.key) };
+      d = await sendDraft(this.cfg, d, ctx).catch((e: unknown) => ({ ...d, status: "failed" as const, error: e instanceof Error ? e.message : String(e) }));
+    }
+    save();
+    return d;
+  }
+
   markdown() {
     if (!this.report) throw new HttpError(404, "Chưa có báo cáo: chạy check việc trước");
     return cardsMarkdown(viewCards(this.report.report.cards, this.cardStates, undefined, senderRules(this.file.values)), this.report.report.date);
   }
+}
+
+/** Prep records saved by earlier server runs; one left "running" by a crash shows as stopped. */
+function loadPreps(cfg: HubConfig): Record<string, PrepRecord> {
+  const dir = path.dirname(prepDir(cfg, "x"));
+  if (!existsSync(dir)) return {};
+  const out: Record<string, PrepRecord> = {};
+  for (const name of readdirSync(dir)) {
+    const f = path.join(dir, name, "prep.json");
+    if (!existsSync(f)) continue;
+    try {
+      const r = JSON.parse(readFileSync(f, "utf8")) as PrepRecord;
+      out[r.key] = r.status === "running" ? { ...r, status: "stopped", error: "Server dừng giữa chừng" } : r;
+    } catch {
+      /* a broken file is skipped */
+    }
+  }
+  return out;
 }
 
 /** A todo list from the browser: at most 30 steps of at most 500 characters. */
@@ -540,13 +745,36 @@ export function createHubServer(hub: Hub, webDir = path.join(hub.cfg.root, "apps
         return json(res, 202, { status: hub.status });
       }
       if (route === "POST /api/cards") {
-        const { key, status, todos } = await readJson(req);
-        hub.markCard(key, status, todos);
+        const { key, status, todos, forget } = await readJson(req);
+        hub.markCard(key, status, todos, forget);
         return json(res, 200, { ok: true });
       }
       if (route === "POST /api/read") {
         const { key } = await readJson(req);
         return json(res, 202, { queued: hub.markRead(key).queued });
+      }
+      if (route === "POST /api/prep") {
+        const { key, playbook, confirmStart } = await readJson(req);
+        return json(res, 202, { key: hub.startPrep(key, playbook, confirmStart === true).key });
+      }
+      if (route === "POST /api/prep/stop") {
+        await readJson(req);
+        hub.stopPrep();
+        return json(res, 200, { ok: true });
+      }
+      if (route === "POST /api/outbox") {
+        const { key, id, draft, send, me } = await readJson(req, 256 * 1024);
+        return json(res, 200, { draft: await hub.outbox(key, id, draft, send === true, me) });
+      }
+      if (route === "GET /api/prep/file") {
+        const key = url.searchParams.get("key") ?? "";
+        const name = path.basename(url.searchParams.get("name") ?? "");
+        const r = hub.preps[key];
+        if (!r || !(name === "plan.md" || r.evidence.includes(name))) throw new HttpError(404, "Không có file này");
+        const f = path.join(prepDir(hub.cfg, key), name);
+        if (!existsSync(f)) throw new HttpError(404, "Không có file này");
+        res.writeHead(200, { "content-type": name.endsWith(".png") ? "image/png" : "text/markdown; charset=utf-8" });
+        return res.end(readFileSync(f));
       }
       if (route === "PUT /api/config") {
         const { file } = await readJson(req);
