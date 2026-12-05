@@ -84,6 +84,40 @@
       "changedDate": "2026-11-23T03:40:00Z",
       "change": "Tạo mới, gán cho bạn, priority 1",
       "url": "https://dev.azure.com/org/proj/_workitems/edit/1240"
+    },
+    {
+      "id": 1250,
+      "type": "User Story",
+      "title": "Trang lịch sử hoàn tiền",
+      "state": "Done",
+      "assignedTo": "Người dùng (tôi)",
+      "changedBy": "Người dùng (tôi)",
+      "changedDate": "2026-11-20T09:00:00Z",
+      "change": "State Active → Done",
+      "url": "https://dev.azure.com/org/proj/_workitems/edit/1250",
+      "fields": {
+        "System.Id": 1250,
+        "System.WorkItemType": "User Story",
+        "System.Title": "Trang lịch sử hoàn tiền",
+        "System.State": "Done",
+        "System.AssignedTo": {
+          "displayName": "Người dùng (tôi)",
+          "uniqueName": "me@example.com"
+        },
+        "System.IterationPath": "Orders\\Sprint 42",
+        "System.Tags": "refund",
+        "Microsoft.VSTS.Common.Priority": 3,
+        "Microsoft.VSTS.Scheduling.StoryPoints": 3,
+        "Microsoft.VSTS.Scheduling.RemainingWork": 0,
+        "System.ChangedDate": "2026-11-20T09:00:00Z",
+        "System.Description": "<div>Trang đơn hàng hiện các lần hoàn tiền đã làm.</div>",
+        "Microsoft.VSTS.Common.AcceptanceCriteria": "<ul><li>Trang /refund hiện số tiền đã hoàn</li></ul>"
+      },
+      "_links": {
+        "html": {
+          "href": "https://dev.azure.com/org/proj/_workitems/edit/1250"
+        }
+      }
     }
   ],
   "comments": [
@@ -160,5 +194,20 @@
       "[load-test] p95 2300ms > 1500ms",
       "##[error] Load test threshold exceeded"
     ]
-  }
+  },
+  "testResults": [
+    {
+      "buildId": 901,
+      "testCaseTitle": "load: refund p95 < 800ms",
+      "outcome": "Failed",
+      "errorMessage": "p95 1240ms",
+      "durationInMs": 61000
+    },
+    {
+      "buildId": 901,
+      "testCaseTitle": "load: checkout p95 < 800ms",
+      "outcome": "Passed",
+      "durationInMs": 60000
+    }
+  ]
 }

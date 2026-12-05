@@ -21,6 +21,8 @@ const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 const readOnly = { readOnlyHint: true };
 const NEVER = "mock: write tool must never be reached by a reader agent";
+/** A 1×1 PNG: the mock's screenshot. */
+const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const kind = process.argv[2];
 const server = new McpServer({ name: `mock-${kind}`, version: "0.2.0" });
@@ -122,12 +124,57 @@ if (kind === "workiq") {
     const name = chatNames.find((n) => chatId(n) === id);
     return name ? { path: p, value: newest(teams.filter((t) => t.chat === name)).map(graphMessage) } : { path: p, error: "not found" };
   };
+  /** One mail as Graph returns it (prep reads the sender's address). */
+  const mailById = (p: string) => {
+    const id = p.match(/^\/me\/messages\/([^/?]+)$/)?.[1];
+    const m = id && (data.mail as Mail[]).find((x) => x.id === id);
+    return m ? graphMail(m) : null;
+  };
+  /** `/me/calendarView?startDateTime=…&endDateTime=…`: fixture events in the window (Graph event shape). */
+  const calendar = (p: string) => {
+    const [base, query = ""] = p.split("?");
+    if (base !== "/me/calendarView") return null;
+    const q = new URLSearchParams(query);
+    const from = Date.parse(q.get("startDateTime") ?? "1970-01-01");
+    const to = Date.parse(q.get("endDateTime") ?? "2999-01-01");
+    type Ev = { subject: string; start: string; end: string; organizer: string; attendees?: string[]; body?: string; webLink?: string };
+    // "+3h" = three hours from now, so the demo always has a meeting coming up.
+    const at = (s: string) => (s.startsWith("+") ? Date.now() + parseFloat(s.slice(1)) * 3_600_000 : Date.parse(s));
+    const value = ((data.calendar ?? []) as Ev[])
+      .filter((e) => at(e.start) < to && at(e.end) > from)
+      .map((e) => ({
+        subject: e.subject,
+        start: { dateTime: new Date(at(e.start)).toISOString(), timeZone: "UTC" },
+        end: { dateTime: new Date(at(e.end)).toISOString(), timeZone: "UTC" },
+        organizer: address(e.organizer),
+        attendees: (e.attendees ?? []).map(address),
+        bodyPreview: e.body ?? "",
+        webLink: e.webLink,
+      }));
+    return { path: p, value };
+  };
   server.registerTool(
     "fetch",
     // Real param (Work, 2026-11-25): `entityUrls`, relative Graph-style paths. Real result: "a JSON array with a result per
     // path"; ponytail: the wrapper of one result is guessed ({ path, value } for a list).
     { description: "Fetch one or more WorkIQ entities by path", inputSchema: { entityUrls: z.array(z.string()) }, annotations: readOnly },
-    async ({ entityUrls }) => json(entityUrls.map((p) => messageList(p) ?? chatList(p) ?? entities[p] ?? { path: p, error: "not found" })),
+    async ({ entityUrls }) => json(entityUrls.map((p) => messageList(p) ?? chatList(p) ?? mailById(p) ?? calendar(p) ?? entities[p] ?? { path: p, error: "not found" })),
+  );
+  // Writes made only by the hub's outbox (milestone 2): a Teams message to a known chat, a mail reply or a new mail.
+  // Every other parent path fails. The written messages are kept in memory for this process only.
+  const sent: unknown[] = [];
+  server.registerTool(
+    "create_entity",
+    { description: "Create a WorkIQ entity by writing JSON under a parent path", inputSchema: { parentUrl: z.string(), jsonBody: z.unknown() } },
+    async ({ parentUrl, jsonBody }) => {
+      const chat = parentUrl.match(/^\/me\/chats\/([^/]+)\/messages$/)?.[1];
+      const reply = parentUrl.match(/^\/me\/messages\/([^/]+)\/reply$/)?.[1];
+      if (chat && !chatNames.some((n) => chatId(n) === chat)) return fail(`Chat ${chat} not found`);
+      if (reply && !(data.mail as Mail[]).some((m) => m.id === reply)) return fail(`Message ${reply} not found`);
+      if (!chat && !reply && parentUrl !== "/me/sendMail") return json({ error: NEVER });
+      sent.push({ parentUrl, jsonBody });
+      return json({ id: `mock-sent-${sent.length}`, parentUrl, createdDateTime: new Date().toISOString() });
+    },
   );
   server.registerTool(
     "search_paths",
@@ -289,6 +336,45 @@ if (kind === "workiq") {
     async ({ buildId }) => json({ lines: (data.buildLogs ?? {})[String(buildId)] ?? [] }),
   );
   server.registerTool(
+    "testplan_show_test_results_from_build_id",
+    { description: "Gets a list of test results for a given project and build id", inputSchema: { project: z.string().optional(), buildid: z.number() }, annotations: readOnly },
+    async ({ buildid }) => json((data.testResults ?? []).filter((t: { buildId: number }) => t.buildId === buildid)),
+  );
+  // Writes made only by the hub's outbox (milestone 2). A reader agent never gets them (security.ts); the mock answers
+  // like the real tools would, for a work item / PR the data has.
+  const wrote: unknown[] = [];
+  server.registerTool(
+    "wit_work_item_comment_write",
+    { description: "Write operations on work item comments. Use 'action': 'add', 'update'", inputSchema: { action: z.enum(["add", "update"]), project: z.string().optional(), workItemId: z.number(), comment: z.string(), format: z.string().optional(), commentId: z.number().optional() } },
+    async (a) => {
+      if (!byId(a.workItemId)) return fail(`Work item ${a.workItemId} not found`);
+      wrote.push(a);
+      return json({ id: 9000 + wrote.length, workItemId: a.workItemId, text: a.comment, createdDate: new Date().toISOString() });
+    },
+  );
+  server.registerTool(
+    "wit_work_item_write",
+    { description: "Write operations on work items. Use 'action': 'create', 'update'", inputSchema: { action: z.enum(["create", "update"]), project: z.string().optional(), id: z.number().optional(), workItemType: z.string().optional(), fields: z.record(z.string(), z.unknown()) } },
+    async (a) => {
+      if (a.action === "update" && !byId(a.id ?? -1)) return fail(`Work item ${a.id} not found`);
+      wrote.push(a);
+      return json({ id: a.action === "create" ? 5000 + wrote.length : a.id, fields: a.fields, url: `https://dev.azure.com/contoso/orders/_workitems/edit/${a.action === "create" ? 5000 + wrote.length : a.id}` });
+    },
+  );
+  server.registerTool(
+    "repo_pull_request_thread_write",
+    { description: "Write operations on pull request threads. Use 'action': 'create'", inputSchema: { action: z.enum(["create"]), project: z.string().optional(), repositoryId: z.string(), pullRequestId: z.number(), content: z.string() } },
+    async (a) => {
+      wrote.push(a);
+      return json({ id: 700 + wrote.length, pullRequestId: a.pullRequestId, status: "active" });
+    },
+  );
+  server.registerTool(
+    "wit_work_item_attachment_upload",
+    { description: "Upload an attachment; returns its URL", inputSchema: { project: z.string().optional(), fileName: z.string(), contentType: z.string().optional(), content: z.string() } },
+    async (a) => json({ id: `att-${wrote.push(a.fileName)}`, url: `https://dev.azure.com/contoso/_apis/wit/attachments/att-${wrote.length}?fileName=${encodeURIComponent(a.fileName)}` }),
+  );
+  server.registerTool(
     "core_list_project_teams",
     { description: "Retrieve a list of teams for a project", inputSchema: { project: z.string() }, annotations: readOnly },
     async () => json(data.teams),
@@ -310,7 +396,9 @@ if (kind === "workiq") {
     get_me: () => data.me ?? { login: "me" },
     search_pull_requests: () => data.pullRequests ?? [],
     list_pull_requests: () => data.pullRequests ?? [],
-    pull_request_read: (a) => pick("pullRequests", "number", a.pullNumber),
+    pull_request_read: (a) =>
+      a.method === "get_review_comments" ? (data.reviewComments ?? []).filter((c: { pullNumber: number }) => c.pullNumber === a.pullNumber) : pick("pullRequests", "number", a.pullNumber),
+    list_dependabot_alerts: () => data.dependabotAlerts ?? [],
     search_issues: () => data.issues ?? [],
     list_issues: () => data.issues ?? [],
     issue_read: () => null,
@@ -326,7 +414,16 @@ if (kind === "workiq") {
   for (const [name, run] of Object.entries(tools)) {
     server.registerTool(name, { description: `GitHub ${name} (mock)`, inputSchema: loose, annotations: readOnly }, async (a) => json(run(a)));
   }
-  server.registerTool("add_issue_comment", { description: "Add a comment to an issue", inputSchema: loose }, async () => json({ error: NEVER }));
+  // Writes made only by the hub's outbox (milestone 2); reader agents are denied them by the gate.
+  let n = 0;
+  server.registerTool("add_issue_comment", { description: "Add a comment to an issue", inputSchema: { ...loose, issue_number: z.number().optional(), body: z.string().optional() } }, async (a) =>
+    pick("pullRequests", "number", a.issue_number) ? json({ id: 100 + ++n, html_url: `https://github.com/contoso/orders/pull/${a.issue_number}#issuecomment-${100 + n}` }) : fail("Not Found"),
+  );
+  server.registerTool(
+    "pull_request_review_write",
+    { description: "Create, submit or delete a pull request review", inputSchema: { ...loose, body: z.string().optional(), event: z.string().optional() } },
+    async (a) => (a.event === "COMMENT" && pick("pullRequests", "number", a.pullNumber) ? json({ id: 200 + ++n, state: "COMMENTED" }) : json({ error: NEVER })),
+  );
 } else if (kind === "azure") {
   const data = load("azure");
   // Real server (`--namespace monitor --read-only`) has one `monitor` tool that dispatches sub-commands
@@ -426,6 +523,30 @@ if (kind === "workiq") {
     { description: "Dismiss an alert", inputSchema: { id: z.string() } },
     async () => json({ error: NEVER }),
   );
+} else if (kind === "figma") {
+  // Figma Dev Mode MCP (milestone-2 §5): design context of a file / node. Synthetic file only (fixtures/data/figma.json).
+  const data = load("figma");
+  const node = (fileKey?: string, nodeId?: string) => {
+    const file = data.files[fileKey ?? ""] ?? Object.values(data.files)[0];
+    const id = (nodeId ?? "").replace("-", ":");
+    return { file, node: file?.nodes[id] ?? Object.values(file?.nodes ?? {})[0], id };
+  };
+  const args = { fileKey: z.string().optional(), nodeId: z.string().optional(), clientLanguages: z.string().optional(), clientFrameworks: z.string().optional() };
+  server.registerTool("get_design_context", { description: "Design context (code + structure) of a Figma node", inputSchema: args, annotations: readOnly }, async (a) => {
+    const { file, node: n, id } = node(a.fileKey, a.nodeId);
+    return n ? json({ file: file.name, nodeId: id, ...n }) : fail("Node not found");
+  });
+  server.registerTool("get_metadata", { description: "Structure (layers, sizes) of a Figma node", inputSchema: args, annotations: readOnly }, async (a) => {
+    const { file, node: n } = node(a.fileKey, a.nodeId);
+    return n ? json({ file: file.name, name: n.name, type: n.type, size: n.size, children: n.children }) : fail("Node not found");
+  });
+  server.registerTool("get_variable_defs", { description: "Variables (colors, spacing) used by a Figma node", inputSchema: args, annotations: readOnly }, async (a) =>
+    json(node(a.fileKey, a.nodeId).file?.variables ?? {}),
+  );
+  server.registerTool("get_screenshot", { description: "Screenshot of a Figma node", inputSchema: args, annotations: readOnly }, async () => ({
+    content: [{ type: "image" as const, data: TINY_PNG, mimeType: "image/png" }],
+  }));
+  server.registerTool("create_design_system_rules", { description: "Write design system rules", inputSchema: {} }, async () => json({ error: NEVER }));
 } else if (kind === "browser") {
   // A browser-session MCP (an optional gate the user runs themselves): only what Agent Hub's tests need. `status` is
   // the gate's health check (C2, no model turn); `eval` stands for the tools that are locked by name (security.ts).
@@ -435,8 +556,24 @@ if (kind === "workiq") {
     async () => json({ ok: true, browser: "connected", signedIn: ["mail", "chat"], tabs: 2 }),
   );
   server.registerTool("eval", { description: "Run JavaScript in a page", inputSchema: { code: z.string() } }, async () => json({ error: NEVER }));
+  // The test browser of milestone 2 (Playwright MCP names): the page is really fetched, so the demo app answers.
+  let page = { url: "", html: "" };
+  server.registerTool("browser_navigate", { description: "Navigate to a URL", inputSchema: { url: z.string() } }, async ({ url }) => {
+    const res = await fetch(url).catch((e: Error) => e);
+    if (res instanceof Error) return fail(`net::ERR_CONNECTION_REFUSED at ${url}`);
+    page = { url, html: await res.text() };
+    return { content: [{ type: "text" as const, text: `Navigated to ${url} (HTTP ${res.status})` }] };
+  });
+  server.registerTool("browser_snapshot", { description: "Accessibility snapshot of the page", inputSchema: {}, annotations: readOnly }, async () => ({
+    content: [{ type: "text" as const, text: `- Page URL: ${page.url}\n- Page text: ${page.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()}` }],
+  }));
+  server.registerTool("browser_take_screenshot", { description: "Screenshot of the page", inputSchema: { filename: z.string().optional(), fullPage: z.boolean().optional() }, annotations: readOnly }, async () => ({
+    content: [{ type: "text" as const, text: `Screenshot of ${page.url}` }, { type: "image" as const, data: TINY_PNG, mimeType: "image/png" }],
+  }));
+  server.registerTool("browser_console_messages", { description: "Console messages of the page", inputSchema: {}, annotations: readOnly }, async () => json([]));
+  server.registerTool("browser_evaluate", { description: "Evaluate JavaScript on the page", inputSchema: { function: z.string() } }, async () => json({ error: NEVER }));
 } else {
-  console.error("Usage: server.ts workiq|ado|azure|github|browser");
+  console.error("Usage: server.ts workiq|ado|azure|github|figma|browser");
   process.exit(1);
 }
 

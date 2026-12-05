@@ -16,7 +16,8 @@
     "test": "node --import tsx --import ./scripts/test-setup.ts --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\" \"evals/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "hub": "tsx apps/server/src/main.ts",
-    "dashboard": "tsx scripts/dashboard.ts"
+    "dashboard": "tsx scripts/dashboard.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

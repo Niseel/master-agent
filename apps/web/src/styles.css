@@ -315,3 +315,77 @@ code.ref { color: var(--muted); font-size: 11px; max-width: 220px; overflow: hid
 .model-picker select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: var(--bg); color: var(--fg); min-width: 0; }
 .run-agents .dropdown .model-picker { border-top: 1px solid var(--line); padding-top: 6px; min-width: 260px; }
 .small-note { font-size: 11px; }
+
+/* Skimming the card detail (milestone-2 §6): a "Cần làm" block first, small section labels, tinted numbers / dates / people. */
+.card-detail section { display: grid; gap: 6px; }
+.sec-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.need { background: color-mix(in srgb, var(--accent) 8%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 8px; padding: 8px 10px; }
+.need .row { justify-content: space-between; }
+.need-title { margin: 0; font-size: 15px; font-weight: 700; }
+.need-why { margin: 0; color: var(--muted); }
+.need-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip.due { color: var(--fail); border-color: var(--fail); background: var(--fail-bg); }
+.chip.who { color: var(--act); border-color: var(--act); background: var(--act-bg); }
+mark.hl { background: none; color: inherit; border-radius: 3px; padding: 0 2px; }
+mark.hl.ref { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+mark.hl.date { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+mark.hl.person { background: var(--act-bg); color: var(--act); font-weight: 600; }
+mark.hl.flag { background: var(--fail-bg); color: var(--fail); font-weight: 600; }
+.archive { display: grid; gap: 8px; }
+.archive-filters { gap: 6px; flex-wrap: wrap; }
+.archive-filters input { flex: 1; min-width: 160px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
+.archive-filters select { border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; background: var(--card); color: var(--fg); }
+.card.archived { border-left-color: var(--idle); }
+.chip.state-done { color: var(--ok); border-color: var(--ok); }
+
+/* Milestone 2: Chuẩn bị việc panel, Gói chuẩn bị, hộp thư đi */
+.prep { border-left: 3px solid var(--accent); padding-left: 10px; }
+.prep .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.prep-run { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.prep-run select { max-width: 260px; }
+.prep-run .muted { flex: 1 1 260px; font-size: 12px; }
+.chip.prep-running { color: var(--run); border-color: var(--run); }
+.chip.prep-done { color: var(--ok); border-color: var(--ok); }
+.chip.prep-failed, .chip.prep-stopped { color: var(--fail); border-color: var(--fail); }
+.prep-live { display: flex; gap: 8px; align-items: flex-end; }
+.prep-log { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.prep-log li:last-child { color: var(--fg); }
+.prep-calls { list-style: none; padding: 0; font-size: 12px; }
+.prep-trace { font-size: 12px; margin-top: 8px; }
+.prep-trace pre, .pack-plan pre { white-space: pre-wrap; font-size: 12px; max-height: 360px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; }
+.bars { display: grid; gap: 4px; margin: 6px 0 8px; max-width: 420px; }
+.bar { display: grid; grid-template-columns: 72px 1fr 40px; align-items: center; gap: 8px; font-size: 12px; }
+.bar-track { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--accent); }
+.pack-summary { margin: 4px 0 8px; }
+.pack-steps, .pack-list { margin: 4px 0 8px; padding-left: 18px; }
+.pack-steps li { margin: 3px 0; }
+.pack-steps li > span:first-child { margin-right: 6px; }
+.chip.ok { color: var(--ok); border-color: var(--ok); }
+.chip.miss { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+.evidence { display: flex; gap: 8px; flex-wrap: wrap; }
+.evidence img { max-width: 200px; max-height: 140px; border: 1px solid var(--line); border-radius: 4px; }
+.outbox { margin-top: 8px; }
+.outbox label input { margin-left: 6px; }
+.draft { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--card); }
+.draft.sent { opacity: 0.75; }
+.draft.failed { border-color: var(--fail); }
+.draft .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.draft-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 10px; margin: 6px 0; }
+.draft-form label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.draft-form label.wide { grid-column: 1 / -1; }
+.draft-form textarea, .draft-form input, .draft-form select { font: inherit; color: var(--fg); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; }
+.seg button.on { background: var(--accent); color: var(--accent-fg); }
+.chip.draft-sent { color: var(--ok); border-color: var(--ok); }
+.chip.draft-failed { color: var(--fail); border-color: var(--fail); }
+.chip.draft-sending { color: var(--run); border-color: var(--run); }
+.ai-note { font-size: 12px; color: var(--act); margin: 2px 0 6px; }
+.prep .error { color: var(--fail); font-size: 13px; }
+.general-prep { margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--card); }
+.general-prep > summary { cursor: pointer; font-weight: 600; }
+.general-item { margin: 6px 0 6px 8px; }
+.general-item > summary { cursor: pointer; }
+.repo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
+.repo-row button { justify-self: start; }

@@ -4,7 +4,8 @@ import * as api from "./api.ts";
 import { startTour } from "./tour.ts";
 import { RULE_KEYS } from "@agenthub/core/cards";
 import { Cards } from "./Cards.tsx";
-import { AgentForm, Catalog, GateForm, ModelPicker, RulesForm } from "./Config.tsx";
+import { GeneralPrep, PrepPanel } from "./Prep.tsx";
+import { AgentForm, Catalog, GateForm, ModelPicker, RepoForm, RulesForm } from "./Config.tsx";
 import { Graph, SERVER_LABEL, STATUS_LABEL, type Selection } from "./Graph.tsx";
 import { Workspace } from "./Split.tsx";
 import { Copy } from "./Copy.tsx";
@@ -82,6 +83,7 @@ export function App() {
         },
         cards: (cardStates) => setSnap((s) => s && { ...s, cardStates }),
         reads: (reads) => setSnap((s) => s && { ...s, reads }),
+        prep: (r) => setSnap((s) => s && { ...s, preps: { ...s.preps, [r.key]: r } }),
         login: (e) =>
           setLogins((all) => {
             const cur = all[e.key] ?? { lines: [] };
@@ -135,7 +137,9 @@ export function App() {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const chosen = snap ? snap.agents.filter((a) => !skip.includes(a.name)) : [];
+  // Prep-only agents (Figma) are not part of check việc.
+  const runnable = snap ? snap.agents.filter((a) => !a.prepOnly) : [];
+  const chosen = runnable.filter((a) => !skip.includes(a.name));
   const minBudget = chosen.filter((a) => !a.missingConfig).length * (snap?.minSessionCredits ?? 30);
   const cap = budget ?? snap?.maxAiCredits ?? 150;
   const start = () => act(() => api.run(prompt.trim() || "check việc", { window: timeWindow, agents: chosen.map((a) => a.name), budget: cap, ...runModel }));
@@ -210,12 +214,12 @@ export function App() {
           </select>
           <details className="run-agents" data-tour="agents">
             <summary>
-              Agent {chosen.length}/{snap.agents.length}
+              Agent {chosen.length}/{runnable.length}
               {runModel.model ? ` · ${models.find((m) => m.id === runModel.model)?.name ?? runModel.model}` : ""}
               {runModel.effort ? ` · ${runModel.effort}` : ""}
             </summary>
             <div className="dropdown">
-              {snap.agents.map((a) => (
+              {runnable.map((a) => (
                 <label key={a.name} title={a.description}>
                   <input
                     type="checkbox"
@@ -335,7 +339,10 @@ export function App() {
                 ) : selection.kind === "agent" ? (
                   <AgentForm name={selection.name} config={snap.config} problem={snap.agents.find((a) => a.name === selection.name)?.missingConfig ?? null} onSave={saveConfig} models={models} />
                 ) : (
-                  <RulesForm config={snap.config} onSave={saveConfig} />
+                  <>
+                    <RulesForm config={snap.config} onSave={saveConfig} />
+                    <RepoForm config={snap.config} runtime={snap.runtime} onSave={saveConfig} />
+                  </>
                 ))}
               {tab === "auth" && (
                 <AuthPanel
@@ -364,8 +371,10 @@ export function App() {
         output={
           <section className="report" aria-label="Việc cần làm" data-tour="report">
             {copied && <div className="toast">Đã sao chép danh sách việc (Markdown)</div>}
+            <GeneralPrep snap={snap} act={act} />
             <Cards
               snap={snap}
+              prep={(v) => <PrepPanel card={v} prepKey={v.key} snap={snap} act={act} />}
               running={running}
               onMark={(key, change) => act(() => api.markCard(key, change))}
               onRead={(key) => act(() => api.readCard(key))}

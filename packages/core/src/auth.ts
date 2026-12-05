@@ -125,7 +125,8 @@ export async function checkGates(cfg: HubConfig, file: HubFile, secrets: SecretS
     );
   return Promise.all(
     Object.entries(file.servers).map(async ([key, g]): Promise<AuthStatus> => {
-      const signIn: AuthStatus["signIn"] = g.preset ? GATE_KINDS.find((k) => k.preset === g.preset)!.signIn : "token";
+      const kind = g.preset ? GATE_KINDS.find((k) => k.preset === g.preset)!.signIn : "token";
+      const signIn: AuthStatus["signIn"] = kind === "app" ? null : kind;
       const base = { source: key, agent: "", signIn };
       if (cfg.runtime === "mock") return { ...base, status: "mock", detail: "Runtime mock: phát lại kịch bản, không gọi dịch vụ thật" };
       if (!g.preset) {
@@ -138,6 +139,7 @@ export async function checkGates(cfg: HubConfig, file: HubFile, secrets: SecretS
         }
         return { ...base, signIn: ids.length ? "token" : null, status: "unknown", detail: ids.length ? "Đã có bí mật; cổng được kiểm khi chạy" : "Không cần đăng nhập, hoặc cổng tự xử lý; kiểm khi chạy" };
       }
+      if (g.preset === "figma") return { ...base, signIn: null, status: "unknown", detail: "Dùng app Figma desktop đã đăng nhập (bật Dev Mode MCP Server); kiểm khi chuẩn bị việc" };
       const problem = gateProblem(g.preset, eff);
       if (problem && g.preset !== "ado") return { ...base, status: "error", detail: problem };
       try {

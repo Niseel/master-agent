@@ -1,0 +1,26 @@
+{
+  "files": {
+    "Fx7cOrdersDemo": {
+      "name": "Orders – Checkout (tự tạo)",
+      "nodes": {
+        "12:34": {
+          "name": "Checkout / Payment step",
+          "type": "FRAME",
+          "size": "1440x1024",
+          "children": ["Header", "Order summary", "Card form", "Pay button (primary, disabled until valid)", "Error banner (payment_failed)"],
+          "states": ["default", "loading", "error: payment_failed"],
+          "code": "<CheckoutPayment total={order.total} onPay={pay} error={error} />"
+        },
+        "12:40": {
+          "name": "Checkout / Success",
+          "type": "FRAME",
+          "size": "1440x1024",
+          "children": ["Header", "Success icon", "Order number", "Back to orders link"],
+          "states": ["default"],
+          "code": "<CheckoutSuccess orderId={order.id} />"
+        }
+      },
+      "variables": { "color/primary": "#1D4ED8", "color/error": "#B91C1C", "space/md": "16px", "radius/card": "8px" }
+    }
+  }
+}

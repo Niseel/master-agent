@@ -21,6 +21,8 @@ export interface HubConfig {
   /** Paired by index; a single subscription applies to every workspace. */
   azure: { subscriptions: string[]; workspaces: string[] };
   byok: { baseUrl: string; apiKey: string };
+  /** Figma Dev Mode MCP server (milestone-2 §5). Default: the Figma desktop app's local server. */
+  figma?: { url: string };
 }
 
 export type UserConfig = Partial<Omit<HubConfig, "root" | "byok">>;
@@ -49,6 +51,7 @@ export async function loadConfig(root = findRoot()): Promise<HubConfig> {
       subscriptions: list(env.AZURE_SUBSCRIPTION) ?? user.azure?.subscriptions ?? [],
       workspaces: list(env.AZURE_LOG_WORKSPACE) ?? user.azure?.workspaces ?? [],
     },
+    figma: { url: env.FIGMA_MCP_URL ?? user.figma?.url ?? "" },
     byok: {
       baseUrl: env.BYOK_BASE_URL ?? "https://api.anthropic.com",
       apiKey: env.ANTHROPIC_API_KEY ?? "",

@@ -56,6 +56,7 @@ export const wireName = (server: string, tool: string) => (tool.startsWith(`${se
  * read tools, deny everything else. There is no approval queue: a write is always denied.
  */
 export function decide(agent: AgentSpec, tool: string): { decision: Decision; reason: string } {
+  if (agent.customTools?.includes(tool)) return { decision: "allow", reason: "Tool đọc của Agent Hub" };
   const own = Object.keys(agent.mcpServers).some((k) => tool.startsWith(`${k}-`));
   if (!own) return { decision: "deny", reason: `Tool ${tool} không thuộc MCP server của ${agent.name}` };
   if (agent.readTools !== "*") {

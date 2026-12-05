@@ -1,7 +1,8 @@
 /**
- * pnpm demo — the Milestone 1 MVP on synthetic data, for showing it to someone: runtime mock (fixtures/, no real
+ * pnpm demo — the Milestone 1 + 2 MVP on synthetic data, for showing it to someone: runtime mock (fixtures/, no real
  * service, no AI Credits), a fresh temporary setup (no agenthub.local.json, reports or logs of yours are read or
- * written), made-up org / project / repos, and one "check việc" already run so the cards are there on first load.
+ * written), made-up org / project / repos, one "check việc" already run so the cards are there on first load, and one
+ * "Chuẩn bị việc" (card #1234, Đánh giá sẵn sàng) already run so the Gói chuẩn bị and its drafts are there too.
  * Values in .env are ignored: the demo never shows a real name.
  */
 import { mkdtempSync } from "node:fs";
@@ -30,4 +31,12 @@ const run = () =>
   fetch(`http://127.0.0.1:${port}/api/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "check việc", window: "24h" }) });
 // The server may still be binding its port.
 const res = await run().catch(() => new Promise((r) => setTimeout(r, 500)).then(run));
+// Milestone 2: wait for the brief, then prep one card so the panel has a pack to show.
+const base = `http://127.0.0.1:${port}`;
+for (let i = 0; i < 60 && res.ok; i++) {
+  const s = (await (await fetch(`${base}/api/state`)).json()) as { status: string };
+  if (s.status !== "running") break;
+  await new Promise((r) => setTimeout(r, 250));
+}
+if (res.ok) await fetch(`${base}/api/prep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "ado:1234", playbook: "readiness" }) });
 console.log(res.ok ? `Demo sẵn sàng: http://127.0.0.1:${port} (dữ liệu tự tạo, thư mục tạm ${dir}). Bấm "Hướng dẫn" để xem tour.` : `Không chạy được check việc: HTTP ${res.status}`);

@@ -6,6 +6,8 @@ import type { Card, CardStates } from "@agenthub/core/cards";
 import type { Gate, GateKind, HubFile } from "@agenthub/core/hub-config";
 import type { HubEvent } from "@agenthub/core/events";
 import { DENIED_PREFIX, findHint, hint } from "@agenthub/core/hints";
+import type { DraftKind } from "@agenthub/core/playbooks";
+import type { PrepRecord } from "@agenthub/core/prep";
 
 export interface AgentInfo {
   name: string;
@@ -14,6 +16,8 @@ export interface AgentInfo {
   todoRule?: string;
   servers: string[];
   missingConfig: string | null;
+  /** Only used by "Chuẩn bị việc" (Figma), never in check việc. */
+  prepOnly?: boolean;
 }
 export type Timed = { at: number; event: HubEvent };
 export type RunStatus = "idle" | "running" | "done" | "stopped";
@@ -51,6 +55,21 @@ export interface Snapshot {
   minSessionCredits: number;
   windows: Record<string, string>;
   config: ConfigView;
+  /** Prep runs (milestone 2) by card key or `general:<playbook>`. */
+  preps: Record<string, PrepRecord>;
+  playbooks: PlaybookInfo[];
+  /** Name of the signed-in user, for the AI note on sent texts. */
+  me: string;
+}
+export type { PrepRecord };
+export interface PlaybookInfo {
+  id: string;
+  name: string;
+  batch: string;
+  card: boolean;
+  when: string;
+  writes: DraftKind[];
+  browser: boolean;
 }
 
 export interface AgentKind {
