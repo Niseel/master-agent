@@ -107,9 +107,14 @@ Sửa thêm theo review lần 16 (work-feedback 2026-12-01; 94 test xanh):
 - `dequote` nhận "Từ:" / "Đã gửi:", "On …" + "wrote:" ở dòng sau; chữ ký chỉ cắt ở dòng đúng "-- ".
 - Khoá mọi tool `browser_*` (MCP kiểu Playwright). Tool kiểm sức khoẻ phải là tool đã tick ở cổng.
 
+**Bằng chứng bắt buộc cho mỗi bước:** chép lệnh đã chạy và output (dòng tổng kết / dòng lỗi, đã xoá dữ liệu thật) vào
+`docs/work-feedback.md`. Bước không có lệnh + output thì ghi "chưa chạy", không ghi "OK". Ảnh chụp chỉ để ở máy Work, không
+đưa vào repo; trong feedback chỉ ghi ảnh cho thấy gì.
+
 Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
 
-1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (94 test). Đỏ thì dừng, chép tên test + dòng lỗi.
+1. Code ở nhánh `milestone-2` (PR #5, chưa merge): `git fetch`, `git checkout milestone-2`, `git pull`. Ghi `git log --oneline -1`
+   (phải là commit mới nhất của nhánh). Rồi `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (94 test). Đỏ thì dừng, chép tên test + dòng lỗi.
 2. `corepack pnpm dashboard`, khoảng "24 giờ qua", đủ 5 agent, **Chạy**. Ghi vào work-feedback mục "lần 16":
    - **Azure DevOps Board**, tab Chi tiết, Thông báo: chép nguyên dòng "Đọc thẳng N work item bằng WIQL (…)" (có "bỏ K ở backlog hoặc sprint sau",
      "không lọc được theo sprint", "chỉ đọc a/b" không), hay "Không đọc thẳng được board (WIQL): để model đọc". Mục Tool đã gọi: hai `ado/wit_query`,
@@ -156,9 +161,14 @@ ADO `wit_work_item_comment_write` (add), `wit_work_item_write` (create / update,
 **Mọi bước Gửi dưới đây do người dùng tự chọn đích an toàn** (chat với chính mình hoặc chat thử, mail gửi cho chính
 mình, work item / PR thử). Không gửi tới người khác trong lần kiểm này.
 
+**Bằng chứng bắt buộc cho mỗi bước:** chép lệnh đã chạy và output (dòng tổng kết / dòng lỗi, đã xoá dữ liệu thật) vào
+`docs/work-feedback.md`. Bước không có lệnh + output thì ghi "chưa chạy", không ghi "OK". Ảnh chụp chỉ để ở máy Work, không
+đưa vào repo; trong feedback chỉ ghi ảnh cho thấy gì.
+
 Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
 
-1. `git pull`, `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (109 test). Đỏ thì dừng, chép tên test + dòng lỗi.
+1. Code ở nhánh `milestone-2` (PR #5, chưa merge): `git fetch`, `git checkout milestone-2`, `git pull`. Ghi `git log --oneline -1`
+   (phải là commit mới nhất của nhánh). Rồi `corepack pnpm install`, `corepack pnpm typecheck`, `corepack pnpm test` (109 test). Đỏ thì dừng, chép tên test + dòng lỗi.
 2. `corepack pnpm demo` (mock, 0 credit): mở card #1234, khối CHUẨN BỊ VIỆC có Gói chuẩn bị. Chạy tour "Hướng dẫn" tới hết. Ghi: tour
    có bước nào không trỏ đúng chỗ không (số bước, tên bước).
 3. `corepack pnpm dashboard`, chạy check việc như lần 15. Node Orchestrator → Cấu hình → Repo code: thêm 1 repo người dùng có
@@ -170,6 +180,9 @@ Lệnh (`$env:AGENTHUB_RUNTIME = "copilot"`):
    - hai số Công cụ / Thông tin; số bước, số câu hỏi, số nháp; người dùng chấm: checklist hợp lý không, câu hỏi đúng người không (có / không);
    - trong `logs/audit-<ngày>.jsonl`: dòng `prep-lead` (không được có, lead không gọi tool); dòng của agent đọc có `chuẩn bị việc:` trong `reason`:
      tên tool, `decision` (không chép `args`);
+   - đọc code thật qua SDK: audit có dòng `repo-reader` với tool `repo_list` / `repo_read` / `repo_search`, `decision` allow
+     (có / không; không có thì chép dòng lỗi SDK trong Nhật ký, nhất là lỗi về tên tool `custom:repo_*`). Mục Phát hiện có ref
+     dạng `file:dòng` không, và file đó có thật trong repo không (mở thử 1 ref);
    - thư mục `~/.agenthub/worktrees/` có worktree trong lúc chạy và **không còn** sau khi xong; nhánh / file trong thư mục clone của người dùng không đổi (`git status`).
 5. Gửi thử từng loại nháp **tới đích an toàn** (sửa người nhận / số work item / PR trước khi Gửi; ô Người duyệt điền tên):
    Tin Teams, Mail (trả lời và mail mới), Comment work item, Comment PR (ADO và GitHub nếu có), Tạo work item (Task), Sửa trường (Tags).
